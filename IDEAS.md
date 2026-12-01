@@ -117,6 +117,22 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 
 **Blocked on:** the hooks docs give no version for the event and are silent on how an older Claude Code treats an unknown event name in `settings.json`. The transcript already holds the summary. Ship behind a version check, or once the minimum supported Claude Code version is known to have the event.
 
+#### M/S — `vault-doctor --fix`: leave a Timeline line before wiping
+
+**What:** before `--fix` resets a stale SESSION.md to the template, append `- <date>: <Goal> — <State → next> (closed stale Nd)` to `## Timeline` in that project's `project.md`, creating the file or section if it is missing.
+
+**Why:** today the wipe leaves only a `.bak` copy, which `/recall --timeline` never sees. The last goal and the planned next step drop out of the dated work log. In a 2026-12-01 housekeeping pass these lines were written by hand for four sessions before running `--fix`.
+
+**Blocked on:** nothing. Ready for the next release.
+
+#### M/M — Oversized SESSION.md: a guided prune instead of a bare warning
+
+**What:** `vault-doctor.sh` only says "prune" for a SESSION.md over 8 KB. Add a helper (or a `/session-end --prune` mode) that backs the file up, keeps the current task's state in SESSION.md, and moves the rest **verbatim** to `memory/session-overflow-<date>.md`. That file stays searchable through `/recall` and is never re-injected. A line-coverage check (every line of the backup appears in one of the two files) makes the move provably lossless.
+
+**Why:** a long-running project's SESSION.md reached 356 KB. It accumulates finished sub-tasks, and all of it gets re-read on every compaction. Done by hand on 2026-12-01 for four projects (356/49/39/17 KB → 4–7 KB, 0 lines lost).
+
+**Blocked on:** deciding what counts as "current" needs a model. The script can do the backup, the split and the coverage check; the model chooses which lines stay.
+
 ### Parked — sound idea, not worth its cost today
 
 #### L/M — Ship as a Claude Code plugin
@@ -159,7 +175,7 @@ Requires a server, a database and a model call on every write, and promotes with
 
 ### Where things stand (2026-11)
 
-All H and M items are shipped (v6.16.0–v6.24.0). The compaction path has been observed working end to end for manual and in-use sessions (v6.23.2), and idle sessions are handed their state on resume (v6.24.0). The backlog above holds two *open* items that need a human or more platforms, four *parked* ones, and four *rejected* with reasons. New ideas go under **Open** with what blocks them — or straight to a release.
+All H and M items are shipped (v6.16.0–v6.24.0). The compaction path has been observed working end to end for manual and in-use sessions (v6.23.2), and idle sessions are handed their state on resume (v6.24.0). The backlog above holds two *open* items that need a human or more platforms, two *open* ones from the 2026-12-01 housekeeping pass that are ready to build, four *parked* ones, and four *rejected* with reasons. New ideas go under **Open** with what blocks them — or straight to a release.
 
 ### Legend
 
