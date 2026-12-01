@@ -309,6 +309,7 @@ CLAUDE.md                       — the memory protocol (replaces default; goes 
 INSTALL.md                      — install instructions, troubleshooting
 LICENSE                         — MIT
 CHANGELOG.md                    — version history
+.claude-docs/*                  — this repo's own L1b docs (gotchas, architecture, dev-workflow, conventions, eval-questions, index)
 memory/IDENTITY.md              — L0 template
 templates/repo/CLAUDE.md        — L1a template (thin in-repo entry)
 templates/repo/.claude-docs/*   — L1b templates (gotchas, architecture, conventions, index)
