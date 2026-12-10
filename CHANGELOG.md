@@ -6,11 +6,12 @@ On a real install `doctor.sh` showed 15 `SessionStart degraded … inject=invali
 
 **Fixed**
 - **`bin/compact-snapshot.sh` cut the HEAD subject in the middle of a character.** The git position line was `git log -1 --format='%h %s' | cut -c1-100`, and GNU `cut -c` counts bytes. A subject in Cyrillic (2 bytes a letter) longer than ~45 letters was split inside a letter; the invalid UTF-8 made the SessionStart envelope fail JSON validation, and the hook dropped the whole record. Every repository that failed had such subjects in its recent history. Git now truncates: `%<(100,trunc)%s` counts characters in any locale (trailing padding stripped).
-- **A broken snapshot no longer takes SESSION.md down with it.** When the envelope fails validation, `session-start.sh` now retries with SESSION.md alone before falling back to "read the files"; the journal says `snapshot=invalid` and `inject-snapshot-invalid`.
+- **Invalid UTF-8 can no longer cost the record.** `session-start.sh` passes SESSION.md and the snapshot through `iconv -c` before building the envelope, so a stray byte is dropped and the rest is inlined. Cleaning, not validating: whether the validator rejects invalid UTF-8 depends on the parser and the locale — `python3` does under `en_US.UTF-8`, not under `C` / `C.UTF-8`; `node` and `jq` never do — which is also why the failure showed on some machines only. Without `iconv` the text passes unchanged.
+- **A broken snapshot no longer takes SESSION.md down with it.** If the envelope still fails validation, `session-start.sh` retries with SESSION.md alone before falling back to "read the files"; the journal says `snapshot=invalid` and `inject-snapshot-invalid`.
 
 **Changed**
 - gotchas.md: `cut -c` counts bytes.
-- Tests: 222 → 224 (a long Cyrillic subject through PreCompact → SessionStart under `LC_ALL=C`; a snapshot with a stray `\xd0` byte still hands back SESSION.md).
+- Tests: 222 → 224 (a long Cyrillic subject through PreCompact → SessionStart under `LC_ALL=C`; a stray `\xd0` byte in SESSION.md and in the snapshot is cleaned and both are handed back — checked with a strict decoder, not the locale-dependent validator).
 
 ## v6.24.1 — 2026-12-01 — docs: conventions.md joins the repo docs
 
