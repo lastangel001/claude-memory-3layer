@@ -358,3 +358,16 @@ Three real compactions on v6.23.x, read from `hook-diag.jsonl` and the session t
 - 2026-11-18, v6.23.1 → v6.23.2: was "after an idle compaction the session relies on the plain fallback (the standing 'read SESSION.md FIRST' line); inlining on `resume` is an open item". Superseded by the resume hand-back above.
 
 **Lesson:** a hook event's name describes when the harness *starts* something, not when the model sees the result. Journal every hook outcome with its `source` / `trigger` — the idle finding came from reading `hook-diag.jsonl`, not from an experiment.
+
+## `cut -c` counts bytes — a Cyrillic line cut by it is invalid UTF-8
+
+confidence: verified
+src: bin/compact-snapshot.sh#_head, hooks/session-start.sh#record_block_lean
+
+**Symptom:** after compactions `doctor.sh` showed `SessionStart degraded … inject=invalid-json` (15 in a week, three projects); the session got no `<memory-record>`, not even SESSION.md. The files on disk looked valid afterwards — the next compaction had overwritten the snapshot.
+
+**Cause:** `compact-snapshot.sh` wrote the HEAD line as `git log -1 --format='%h %s' | cut -c1-100`. GNU `cut -c` is `cut -b` — it has no multibyte support, whatever the locale. A Cyrillic subject longer than ~45 letters was cut inside a letter (`\xd0` alone); `python3 json.load` rejects invalid UTF-8, so the whole envelope failed validation and the hook fell back without the record.
+
+**Fix (v6.24.2):** let git truncate — `%<(100,trunc)%s` counts characters even under `LC_ALL=C` (it pads short subjects: strip trailing spaces). And `session-start.sh` now retries with SESSION.md alone before giving up the record.
+
+**Lesson:** never truncate user text with `cut -c` / `head -c` when the result goes into JSON. Truncate in the tool that produced it (git formats), or in an interpreter that counts characters. To check a file: `iconv -f UTF-8 -t UTF-8 file >/dev/null`. (Paths under `~/.claude/projects/` start with `-` — prefix them with `./` or tools read them as options.)

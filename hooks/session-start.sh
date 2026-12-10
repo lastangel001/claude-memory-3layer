@@ -486,9 +486,20 @@ _build_json "$full"
 # is what broke the envelope, drop it and keep everything else — never trade
 # the whole protocol context for it.
 if [[ ${_json_rc:-0} -eq 1 && -n "$record_block" ]]; then
-  _build_json "${full_base}${read_instead}"
-  _inject_note="inject=invalid-json"
-  _degrade "inject-invalid-json"
+  # The snapshot (verbatim turns, git subject) is the likelier culprit and the
+  # cheaper loss: try SESSION.md alone before giving up the record entirely.
+  if [[ -n "$record_block_lean" && "$record_block" != "$record_block_lean" ]]; then
+    _build_json "${full_base}${record_block_lean}"
+    if [[ ${_json_rc:-0} -eq 0 ]]; then
+      _inject_note="${_inject_note%% snapshot=*} snapshot=invalid"
+      _degrade "inject-snapshot-invalid"
+    fi
+  fi
+  if [[ ${_json_rc:-0} -ne 0 ]]; then
+    _build_json "${full_base}${read_instead}"
+    _inject_note="inject=invalid-json"
+    _degrade "inject-invalid-json"
+  fi
 fi
 [[ -n "$hook_source" ]] && _diag_notes="${_diag_notes}${_diag_notes:+ }source=${hook_source}${_inject_note:+ }${_inject_note}"
 # sid lets doctor.sh pair a compaction (PreCompact) with its hand-back.
