@@ -1,5 +1,17 @@
 # Changelog
 
+## v6.24.2 — 2026-12-11 — a Cyrillic commit subject no longer costs the hand-back
+
+On a real install `doctor.sh` showed 15 `SessionStart degraded … inject=invalid-json` after compactions in one week, across three projects. Each time the session got no `<memory-record>` at all — neither the snapshot nor SESSION.md — only the "read these files" line.
+
+**Fixed**
+- **`bin/compact-snapshot.sh` cut the HEAD subject in the middle of a character.** The git position line was `git log -1 --format='%h %s' | cut -c1-100`, and GNU `cut -c` counts bytes. A subject in Cyrillic (2 bytes a letter) longer than ~45 letters was split inside a letter; the invalid UTF-8 made the SessionStart envelope fail JSON validation, and the hook dropped the whole record. Every repository that failed had such subjects in its recent history. Git now truncates: `%<(100,trunc)%s` counts characters in any locale (trailing padding stripped).
+- **A broken snapshot no longer takes SESSION.md down with it.** When the envelope fails validation, `session-start.sh` now retries with SESSION.md alone before falling back to "read the files"; the journal says `snapshot=invalid` and `inject-snapshot-invalid`.
+
+**Changed**
+- gotchas.md: `cut -c` counts bytes.
+- Tests: 222 → 224 (a long Cyrillic subject through PreCompact → SessionStart under `LC_ALL=C`; a snapshot with a stray `\xd0` byte still hands back SESSION.md).
+
 ## v6.24.1 — 2026-12-01 — docs: conventions.md joins the repo docs
 
 No code change.

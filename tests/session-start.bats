@@ -475,6 +475,22 @@ bloat_base() {
   [ "${#output}" -lt 10000 ]
 }
 
+@test "compact: a snapshot with invalid UTF-8 is dropped, SESSION.md is still handed back" {
+  small_session
+  SESSION_FILE="$TEST_CLAUDE_HOME/projects/$(slug_for "$PWD")/memory/SESSION.md"
+  # A Cyrillic subject cut mid-character by a byte-counting tool: \xd0 alone.
+  printf '# Git position at compaction\n- head: abc1234 Влита задача \xd0\n\n# Last user turns (verbatim, oldest first)\n1. BAD-SNAP-TURN\n' \
+    > "$(dirname "$SESSION_FILE")/compact-snapshot.md"
+  run_hook_source compact
+  [ "$status" -eq 0 ]
+  json_is_valid "$output"
+  [[ "$output" == *"<memory-record"* ]]
+  [[ "$output" == *"ship the retry window fix"* ]]
+  [[ "$output" != *"BAD-SNAP-TURN"* ]]
+  grep -q 'inject-snapshot-invalid source=compact inject=session snapshot=invalid sid=s"' \
+    "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
+}
+
 @test "compact: when space runs short the snapshot is dropped first" {
   big_session_and_snapshot
   bloat_base 1200

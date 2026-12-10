@@ -120,7 +120,11 @@ n_turns=$(printf '%s' "$turns" | grep -cE '^[0-9]+\. ' || true)
 git_block="- (not a git repository)"
 if git -C "$cwd" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   _branch=$(git -C "$cwd" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "?")
-  _head=$(git -C "$cwd" log -1 --format='%h %s' 2>/dev/null | cut -c1-100 || echo "?")
+  # Let git truncate: %<(N,trunc) counts characters whatever the locale, while
+  # `cut -c` counts BYTES (GNU) — it split a Cyrillic subject mid-character,
+  # and the invalid UTF-8 made SessionStart drop the whole hand-back.
+  # git pads short subjects to N columns; strip the padding.
+  _head=$(git -C "$cwd" log -1 --format='%h %<(100,trunc)%s' 2>/dev/null | sed 's/[[:space:]]*$//' || echo "?")
   _dirty=$(git -C "$cwd" status --porcelain 2>/dev/null | grep -c '' || true)
   git_block="- branch: ${_branch}
 - head: ${_head}

@@ -96,6 +96,7 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] Fixed: `grep -i -F` aborts under Git for Windows (grep 3.0) — plain-grep recall path was dead on Git Bash (v6.23.0)
 - [x] Observed one live manual compaction end to end — snapshot, summary instructions honoured, `source=compact` re-injection after the summary (v6.23.2, docs)
 - [x] Hand-back after an *idle* compaction — the snapshot names its session; SessionStart hands the record back on that session's next `resume`, once per compaction; `doctor.sh` counts how every compaction ended (v6.24.0)
+- [x] Fixed: the snapshot's HEAD subject was cut by bytes (`cut -c`) — a Cyrillic subject broke the hand-back JSON; an invalid snapshot no longer drops SESSION.md (v6.24.2)
 
 ---
 
@@ -132,6 +133,12 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 **Why:** a long-running project's SESSION.md reached 356 KB. It accumulates finished sub-tasks, and all of it gets re-read on every compaction. Done by hand on 2026-12-01 for four projects (356/49/39/17 KB → 4–7 KB, 0 lines lost).
 
 **Blocked on:** deciding what counts as "current" needs a model. The script can do the backup, the split and the coverage check; the model chooses which lines stay.
+
+#### L/S — `cut -c` left in display paths; recall test assumes `rg` outside `/usr/bin`
+
+**What:** `bin/memstat.sh` (`cut -c1-58`) and `bin/recall.sh` (`cut -c1-240`) still truncate by bytes; `tests/recall.bats` "works when ripgrep is absent" fails on a machine where `rg` lives in `/usr/bin` (taking that directory off PATH removes `bash` too).
+**Why:** the cuts only garble the last letter of a line shown to a person — nothing validates that output — so they are cosmetic; the test failure is an environment artefact, not a product bug, but it makes `bats tests/` red locally.
+**How:** truncate with `awk` under a UTF-8 locale or in the interpreter that already reads the text; in the test, shadow `rg` with a PATH-first stub that exits 127 instead of removing its directory.
 
 ### Parked — sound idea, not worth its cost today
 

@@ -178,6 +178,37 @@ EOF
   grep -q "uncommitted files:" "$snap"
 }
 
+@test "a long non-ASCII commit subject is cut on a character, and the hand-back survives" {
+  # Regression: `cut -c1-100` counts bytes, split a Cyrillic subject
+  # mid-character, and SessionStart dropped the record as invalid JSON.
+  make_transcript
+  git init -q . 2>/dev/null
+  printf 'x\n' > f.txt && git add f.txt
+  git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q \
+    -m "Влита задача 01M9F9C9: ссылка в пространстве открывает карточку задачи без перезагрузки страницы и без потери фильтров"
+  make_session "$PWD" <<EOF
+---
+last_updated: $(iso_ago 60)
+cwd: $PWD
+---
+# Goal
+UTF8-GOAL-MARKER
+EOF
+  run_hook
+  snap="$TEST_CLAUDE_HOME/projects/$slug/memory/compact-snapshot.md"
+  grep -q "head: .* Влита задача" "$snap"
+  run python3 -c 'import sys; open(sys.argv[1], "rb").read().decode("utf-8")' "$snap"
+  [ "$status" -eq 0 ]
+  printf '{"session_id":"s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"compact"}' \
+    "$TRANSCRIPT" "$PWD" > "$WORK_DIR/.start.json"
+  run bash -c "LC_ALL=C bash '$REPO_ROOT/hooks/session-start.sh' < '$WORK_DIR/.start.json'"
+  [ "$status" -eq 0 ]
+  json_is_valid "$output"
+  [[ "$output" == *"UTF8-GOAL-MARKER"* ]]
+  [[ "$output" == *"Влита задача"* ]]
+  grep -q 'source=compact inject=session snapshot=yes sid=s"' "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
+}
+
 @test "outcome is journaled with the number of captured turns" {
   make_transcript
   make_session "$PWD" <<EOF
