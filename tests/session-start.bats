@@ -475,20 +475,26 @@ bloat_base() {
   [ "${#output}" -lt 10000 ]
 }
 
-@test "compact: a snapshot with invalid UTF-8 is dropped, SESSION.md is still handed back" {
-  small_session
-  SESSION_FILE="$TEST_CLAUDE_HOME/projects/$(slug_for "$PWD")/memory/SESSION.md"
+@test "compact: invalid UTF-8 in SESSION.md or the snapshot is cleaned, not fatal" {
+  make_session "$PWD" <<EOF
+---
+last_updated: $(iso_ago 60)
+cwd: $PWD
+---
+# Goal
+UTF8-SESS-MARKER $(printf '\xd0')
+EOF
   # A Cyrillic subject cut mid-character by a byte-counting tool: \xd0 alone.
-  printf '# Git position at compaction\n- head: abc1234 Влита задача \xd0\n\n# Last user turns (verbatim, oldest first)\n1. BAD-SNAP-TURN\n' \
+  printf '# Git position at compaction\n- head: abc1234 Влита задача \xd0\n\n# Last user turns (verbatim, oldest first)\n1. SNAP-TURN-KEPT\n' \
     > "$(dirname "$SESSION_FILE")/compact-snapshot.md"
   run_hook_source compact
   [ "$status" -eq 0 ]
-  json_is_valid "$output"
-  [[ "$output" == *"<memory-record"* ]]
-  [[ "$output" == *"ship the retry window fix"* ]]
-  [[ "$output" != *"BAD-SNAP-TURN"* ]]
-  grep -q 'inject-snapshot-invalid source=compact inject=session snapshot=invalid sid=s"' \
-    "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
+  # Strict check, whatever the locale or the parser json_is_valid picks.
+  printf '%s' "$output" | python3 -c 'import sys, json; json.loads(sys.stdin.buffer.read().decode("utf-8"))'
+  [[ "$output" == *"UTF8-SESS-MARKER"* ]]
+  [[ "$output" == *"SNAP-TURN-KEPT"* ]]
+  [[ "$output" == *"Влита задача"* ]]
+  grep -q 'source=compact inject=session snapshot=yes sid=s"' "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
 }
 
 @test "compact: when space runs short the snapshot is dropped first" {

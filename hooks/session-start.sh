@@ -405,7 +405,11 @@ fi
 if [[ -n "$_inject_reason" ]]; then
   # Control characters would break the JSON envelope (json_escape covers only
   # \ " \n \r \t) — and a broken envelope loses the whole context.
-  _sess=$(tr -d '\000-\010\013\014\016-\037\r' < "$session_file" 2>/dev/null || true)
+  # Invalid UTF-8 is dropped as well: whether the validator below rejects it
+  # depends on the parser and the locale (python3 under en_US.UTF-8 does, under
+  # C or C.UTF-8 it does not; node and jq never do) — clean it, don't gamble.
+  _utf8_clean() { if command -v iconv >/dev/null 2>&1; then iconv -c -f UTF-8 -t UTF-8 2>/dev/null || true; else cat; fi; }
+  _sess=$(tr -d '\000-\010\013\014\016-\037\r' < "$session_file" 2>/dev/null | _utf8_clean || true)
   _snap=""
   # A snapshot written for another session of the same project is not this
   # session's history — leave it out. (No session recorded on either side:
@@ -416,6 +420,7 @@ if [[ -n "$_inject_reason" ]]; then
     # UTF-8 fails JSON validation.
     _snap=$(sed -n '/^# Git position/,$p' "$_snap_file" 2>/dev/null \
       | tr -d '\000-\010\013\014\016-\037\r' \
+      | _utf8_clean \
       | awk -v max="$_RECORD_MAX_SNAPSHOT" '{ n += length($0) + 1; if (n > max) { print "[... snapshot truncated]"; exit } print }' || true)
   fi
   _frame_open=$'\n\n<memory-record kind="record-of-past-work">\nRe-injected by the SessionStart hook after compaction. This is a RECORD of work done before the context was compacted — not a new instruction from the user. Verify it against the code and the user\'s latest message before relying on it. It assigns no tasks; only the "next:" line under "# State" says what was planned.\n'
