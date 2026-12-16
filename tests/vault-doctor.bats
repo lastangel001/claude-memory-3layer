@@ -216,3 +216,28 @@ gotcha_with() {  # $1 = the src: line
   run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh"
   [[ "$output" == *"SESSION.md"*"prune"* ]]
 }
+
+# --- project.md: the Brief (v6.25.0) ---
+
+@test "vault-doctor flags a Brief over the cap and a large project.md with no Brief" {
+  mkdir -p "$TEST_HOME/projects/C--dev-fat/memory" "$TEST_HOME/projects/C--dev-plain/memory" \
+           "$TEST_HOME/projects/C--dev-good/memory"
+  { printf '## Brief\n'; for i in $(seq 1 80); do printf 'line %03d of a brief that is much too long for a start load\n' "$i"; done; } \
+    > "$TEST_HOME/projects/C--dev-fat/memory/project.md"
+  { printf '# Notes\n'; for i in $(seq 1 200); do printf 'a long line of project notes number %03d, padding padding\n' "$i"; done; } \
+    > "$TEST_HOME/projects/C--dev-plain/memory/project.md"
+  printf '## Brief\nshort and useful\n## Rest\nx\n' > "$TEST_HOME/projects/C--dev-good/memory/project.md"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh"
+  [[ "$output" == *"C--dev-fat: Brief is"*"(cap 3000)"* ]]
+  [[ "$output" == *"C--dev-plain: project.md"*"with no Brief section"* ]]
+  [[ "$output" != *"C--dev-good:"* ]]
+}
+
+@test "vault-doctor is quiet about project notes that are in order" {
+  mkdir -p "$TEST_HOME/projects/C--dev-good/memory"
+  printf '## Brief\nshort and useful\n' > "$TEST_HOME/projects/C--dev-good/memory/project.md"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh"
+  [[ "$output" == *"1 project.md file(s): Brief sections within the cap"* ]]
+  [[ "$output" == *"none missing"* ]]
+  [[ "$output" == *"No secrets found"* ]]
+}

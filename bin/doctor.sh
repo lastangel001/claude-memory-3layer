@@ -55,7 +55,7 @@ say ""
 # 1. Hook files
 # ─────────────────────────────────────────────
 say "Hook files:"
-for h in session-start.sh pre-compact.sh post-tool-use.sh; do
+for h in session-start.sh pre-compact.sh post-tool-use.sh user-prompt-submit.sh pre-tool-use.sh; do
   f="$CLAUDE_HOME/hooks/$h"
   if [[ ! -f "$f" ]]; then
     fail "$f — NOT FOUND (run install.sh)"
@@ -89,7 +89,7 @@ else
   fi
 
   # Check each hook is registered
-  for hook in SessionStart PreCompact PostToolUse; do
+  for hook in SessionStart PreCompact PostToolUse UserPromptSubmit PreToolUse; do
     if grep -q "\"$hook\"" "$sf" 2>/dev/null; then
       ok "$hook registered"
     else
@@ -201,6 +201,30 @@ if [[ -x "$ptu" ]]; then
     rm -rf "$_tmp_home2"
   fi
 fi
+
+# pre-tool-use.sh self-test — the write guard must let a clean write through
+# and refuse one that carries a secret. The sample is assembled at run time so
+# this file never holds a key-shaped string.
+ptg="$CLAUDE_HOME/hooks/pre-tool-use.sh"
+if [[ -x "$ptg" ]]; then
+  _tmp_home3=$(mktemp -d 2>/dev/null || echo "")
+  if [[ -n "$_tmp_home3" ]]; then
+    mkdir -p "$_tmp_home3/bin/lib" "$_tmp_home3/debug"
+    cp "$CLAUDE_HOME/bin/lib/"*.sh "$_tmp_home3/bin/lib/" 2>/dev/null || true
+    _g_clean=$(printf '{"tool_name":"Write","tool_input":{"file_path":"/x/memory/SESSION.md","content":"# Goal"}}' \
+      | CLAUDE_HOME="$_tmp_home3" CLAUDE_MEMORY_GUARD=on bash "$ptg" 2>/dev/null); _rc3=$?
+    _g_sample="gh""p_$(printf 'a%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36)"
+    _g_deny=$(printf '{"tool_name":"Write","tool_input":{"file_path":"/x/memory/SESSION.md","content":"%s"}}' "$_g_sample" \
+      | CLAUDE_HOME="$_tmp_home3" CLAUDE_MEMORY_GUARD=on bash "$ptg" 2>/dev/null); _rc4=$?
+    if [[ $_rc3 -eq 0 && -z "$_g_clean" && $_rc4 -eq 0 && "$_g_deny" == *'"permissionDecision":"deny"'* ]]; then
+      ok "pre-tool-use.sh guard works (clean write passes, a token-shaped value is refused)"
+    else
+      fail "pre-tool-use.sh self-test FAILED (clean rc=$_rc3, deny rc=$_rc4) — secrets can reach memory files; reinstall"
+    fi
+    rm -rf "$_tmp_home3"
+  fi
+fi
+case "${CLAUDE_MEMORY_GUARD:-on}" in off|OFF|0) warn "CLAUDE_MEMORY_GUARD=off — the secret write guard is disabled in this environment" ;; esac
 say ""
 
 # ─────────────────────────────────────────────

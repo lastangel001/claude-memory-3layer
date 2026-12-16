@@ -157,3 +157,15 @@ make_commit() {  # $1 = subject
   grep -q '"hook":"PostToolUse","outcome":"ok","note":"captured=L1a-updated"' \
     "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
 }
+
+@test "a captured line carries the record stamp: rev, branch, session" {
+  make_commit "feat: stamp check"
+  git checkout -q -b topic
+  sha="$(git rev-parse --short=7 HEAD)"
+  run_hook_with '{"session_id":"0123456789abcdef","tool_name":"Bash","tool_input":{"command":"git commit -m x"}}'
+  [ "$status" -eq 0 ]
+  grep -q "\[rev: $sha branch: topic session: 01234567\]" "$SESSION_FILE"
+  # Same commit again: still one line, stamp or no stamp.
+  run_hook_with '{"session_id":"ffffffffffffffff","tool_name":"Bash","tool_input":{"command":"git commit -m x"}}'
+  [ "$(grep -c 'feat: stamp check' "$SESSION_FILE")" -eq 1 ]
+}

@@ -37,6 +37,31 @@ Obsidian users can filter live vs completed sessions with:
 dataview TABLE last_updated WHERE status = "active"
 ```
 
+## A task with a folder in the repository
+
+When the SessionStart hook names a TASK FOLDER (the repository has a `.claude-memory` file and the branch carries a task key), the task has two homes:
+
+| Goes to the task folder (`<repo>/<task_dir>/`, on the task's branch) | Stays in SESSION.md |
+|---|---|
+| plan, acceptance criteria, contract with a neighbouring service, assumptions, decisions with their reasons, the test report | where the work stopped, the next step, recent turns, scratch |
+
+The folder is read by a reviewer, a tester and the agents of neighbouring roles; SESSION.md is read by your own next session only. Put `task: <KEY>` in SESSION.md's frontmatter so the two stay linked. Create the folder when the task first needs a plan somebody else will read — not before.
+
+At wrap-up: promote what outlives the task (a gotcha, a convention, a contract that stays) into `.claude-docs/`; then propose to the user either folding the folder into one short record or removing it when the branch is merged. Repository files are the user's to approve — propose, do not delete.
+
+Repository configuration (`<repo>/.claude-memory`; `task_key` is optional):
+
+```
+task_dir: docs/tasks/<KEY>
+task_key: [A-Z][A-Z0-9]+-[0-9]+
+```
+
+`task_key` is an extended regular expression matched against the branch name (first capture group if it has one). A repository without the file behaves exactly as before.
+
+## Record stamp
+
+The SessionStart hook hands over `rev: <sha>[+] branch: <name> session: <id>` — the position at session start (`+` = uncommitted changes to tracked files). End each `# Decisions` line with it and use its rev as the `@ <sha>` of a `src:` citation, so a fact can be checked against a revision without trusting who wrote it. After a commit or a branch change the rev is stale: `git rev-parse --short HEAD`. The PostToolUse hook stamps its own `[auto]` lines.
+
 ## Bootstrapping in-repo L1
 
 When the user starts substantive work in a repo with no `<repo>/CLAUDE.md`:

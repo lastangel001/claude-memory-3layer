@@ -16,10 +16,21 @@
 // the memory files itself (same ranking idea as bin/recall.sh). No new storage
 // layer. MEMORY_RECALL_ENGINE=scan forces the built-in scan.
 //
+// Session limits (environment; the same variables bin/recall.sh reads):
+//   CLAUDE_MEMORY_SCOPE     unset/"all" = every project; "self" = this project;
+//                           a list (comma or space separated project directory
+//                           names or host/owner/repo keys) = this project plus
+//                           those. A limited search uses the built-in scan.
+//   CLAUDE_MEMORY_IDENTITY  "off" = get_identity answers that the profile is
+//                           withheld; a path = that file is returned instead.
+//                           Either way ~/.claude/memory is left out of search.
+// They keep memory out of a context. They are NOT an access boundary: the
+// files stay readable to any tool that opens them by path.
+//
 // Register (user scope, all projects):
 //   claude mcp add --scope user memory-recall -- node ~/.claude/bin/mcp-recall.mjs
 
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -57,6 +68,84 @@ function resolveQmd() {
 }
 
 const QMD = resolveQmd();
+
+// ---- Session limits ----------------------------------------------------------
+
+const SCOPE_RAW = (process.env.CLAUDE_MEMORY_SCOPE || "").trim();
+const SCOPE_ACTIVE = SCOPE_RAW !== "" && SCOPE_RAW !== "all";
+const IDENTITY_MODE = (process.env.CLAUDE_MEMORY_IDENTITY || "").trim();
+const IDENTITY_OFF = /^(off|none|0)$/i.test(IDENTITY_MODE);
+const RESTRICTED = SCOPE_ACTIVE || IDENTITY_MODE !== "";
+
+// Same rules as bin/lib/slug.sh: _remote_key, _remote_slug, _remote_alias.
+function remoteKey(url) {
+  let u = String(url || "").trim().replace(/\/$/, "").replace(/\.git$/, "");
+  if (!u || /^(file:|\/|\.)/.test(u)) return "";
+  let host = "";
+  let path = "";
+  let m = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/]+)\/(.+)$/.exec(u);
+  if (m) {
+    [, host, path] = m;
+  } else if ((m = /^(?:[^/:@]+@)?([^/:@]+):([^/].*)$/.exec(u))) {
+    [, host, path] = m;
+    if (host.length <= 1) return ""; // C:/repos/x is a drive, not a host
+  } else {
+    return "";
+  }
+  host = host.replace(/^.*@/, "").replace(/:.*$/, "");
+  path = path.replace(/\/$/, "");
+  if (!host || !path) return "";
+  return `${host}/${path}`.toLowerCase();
+}
+
+function remoteSlug(key) {
+  const parts = String(key || "")
+    .split("/")
+    .filter(Boolean)
+    .map((p) => p.replace(/[^a-zA-Z0-9]/g, "-"));
+  return parts.length ? `git-${parts.join("--")}` : "";
+}
+
+function remoteAlias(key) {
+  let text;
+  try {
+    text = readFileSync(join(CLAUDE_HOME, "memory", ".project-aliases"), "utf8");
+  } catch {
+    return key;
+  }
+  const map = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    const [from, to] = line.trim().split(/\s+/);
+    if (from && to && !map.has(from)) map.set(from, to);
+  }
+  for (let hops = 0; hops < 5 && map.has(key) && map.get(key) !== key; hops++) key = map.get(key);
+  return key;
+}
+
+// Project directory names this session may search: its own (the path slug and,
+// when the repository has a remote, the remote-keyed one) plus the scope list.
+function scopeProjects() {
+  const names = new Set([process.cwd().replace(/[^a-zA-Z0-9]/g, "-")]);
+  if (process.env.CLAUDE_MEMORY_REMOTE_KEY !== "0") {
+    try {
+      const url = execFileSync("git", ["remote", "get-url", "origin"], {
+        encoding: "utf8",
+        timeout: 3000,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const slug = remoteSlug(remoteAlias(remoteKey(url)));
+      if (slug) names.add(slug);
+    } catch {
+      /* not a repository, or no origin */
+    }
+  }
+  for (let w of SCOPE_RAW.split(/[\s,]+/)) {
+    if (!w || w === "self" || w === "all") continue;
+    if (w.includes("/")) w = remoteSlug(w.toLowerCase());
+    if (/^[A-Za-z0-9-]+$/.test(w)) names.add(w);
+  }
+  return names;
+}
 
 const TOOLS = [
   {
@@ -125,7 +214,9 @@ function listMarkdown(dir, depth, out) {
 }
 
 function memoryFiles() {
-  const out = listMarkdown(join(CLAUDE_HOME, "memory"), 2, []);
+  // The L0 directory is left out whenever the identity is withheld or replaced.
+  const out = IDENTITY_MODE ? [] : listMarkdown(join(CLAUDE_HOME, "memory"), 2, []);
+  const allowed = SCOPE_ACTIVE ? scopeProjects() : null;
   let projects = [];
   try {
     projects = readdirSync(join(CLAUDE_HOME, "projects"), { withFileTypes: true });
@@ -135,7 +226,8 @@ function memoryFiles() {
   // Only <project>/memory/** — the project directories also hold transcripts
   // (.jsonl) and other files that are not memory.
   for (const p of projects) {
-    if (p.isDirectory()) listMarkdown(join(CLAUDE_HOME, "projects", p.name, "memory"), 4, out);
+    if (!p.isDirectory() || (allowed && !allowed.has(p.name))) continue;
+    listMarkdown(join(CLAUDE_HOME, "projects", p.name, "memory"), 4, out);
   }
   return out;
 }
@@ -204,10 +296,14 @@ function repoDocsSection(query, limit) {
 
 function scanSection(query, limit) {
   const found = scan(memoryFiles(), query, limit);
-  return (
-    `## Memory\n\n${found.length ? found.join("\n\n") : "(no hits)"}\n\n` +
-    "_(engine: built-in literal scan — install qmd for ranked BM25)_"
-  );
+  const limits = [];
+  if (SCOPE_ACTIVE) limits.push("limited by CLAUDE_MEMORY_SCOPE");
+  if (IDENTITY_MODE) limits.push("identity left out");
+  const label = limits.length ? ` (${limits.join(", ")})` : "";
+  const engine = RESTRICTED
+    ? "_(engine: built-in literal scan — a limited session does not use qmd)_"
+    : "_(engine: built-in literal scan — install qmd for ranked BM25)_";
+  return `## Memory${label}\n\n${found.length ? found.join("\n\n") : "(no hits)"}\n\n${engine}`;
 }
 
 // Can qmd be started at all? Decided synchronously, so that without qmd the
@@ -224,7 +320,8 @@ function searchMemory(args, done) {
   if (!query) return done(toolText("search_memory: empty query", true));
   const limit = Number.isFinite(args.limit) ? Math.max(1, Math.min(50, args.limit)) : 5;
   const repo = repoDocsSection(query, limit);
-  if (!qmdAvailable()) return done(toolText(scanSection(query, limit) + repo));
+  // qmd has no path filter, so a limited session always takes the scan.
+  if (RESTRICTED || !qmdAvailable()) return done(toolText(scanSection(query, limit) + repo));
   // `-n`, not `-k`: qmd ignores unknown flags, so `-k` silently returned the default 5.
   const argv = ["search", query, "--md", "-n", String(limit)];
   if (args.collection) argv.push("-c", String(args.collection));
@@ -239,10 +336,21 @@ function searchMemory(args, done) {
 }
 
 function getIdentity(done) {
+  if (IDENTITY_OFF) {
+    return done(toolText("The identity file is withheld from this session (CLAUDE_MEMORY_IDENTITY=off). Do not look for it."));
+  }
+  const file = IDENTITY_MODE || join(CLAUDE_HOME, "memory", "IDENTITY.md");
   try {
-    done(toolText(readFileSync(join(CLAUDE_HOME, "memory", "IDENTITY.md"), "utf8")));
+    done(toolText(readFileSync(file, "utf8")));
   } catch {
-    done(toolText("IDENTITY.md not found — L0 not initialized (run install.sh).", true));
+    done(
+      toolText(
+        IDENTITY_MODE
+          ? `The profile named by CLAUDE_MEMORY_IDENTITY was not found: ${file}`
+          : "IDENTITY.md not found — L0 not initialized (run install.sh).",
+        true,
+      ),
+    );
   }
 }
 

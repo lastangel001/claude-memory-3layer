@@ -1,6 +1,6 @@
 ---
 tags: [memory/repo, architecture]
-description: Layout, runtime flow of the three hooks, shared libs, state files, how install maps repo to ~/.claude
+description: Layout, runtime flow of the five hooks, shared libs, state files, how install maps repo to ~/.claude
 ---
 
 # Architecture — claude-memory-3layer
@@ -25,13 +25,23 @@ Pure bash (4+) plus one zero-dependency Node script. No build step, no daemon. T
 1. **SessionStart** (`hooks/session-start.sh`) — reads hook stdin, resolves the project directory, runs staleness / cwd-mismatch / size checks on SESSION.md, strips `<private>` blocks in place, and emits one JSON object whose `additionalContext` carries the protocol reminder plus the **absolute paths** of SESSION.md and project.md. Also kicks a debounced background `transcript-export.sh` + `qmd update` (subshell with `set +e` and all three streams detached; writes `.qmd-last-refresh-done` on completion). In a linked git worktree, `project.md` resolves to the main checkout's project directory.
 2. **PreCompact** (`hooks/pre-compact.sh`) — calls `bin/compact-snapshot.sh` (last user turns verbatim + git position → `memory/compact-snapshot.md`) and prints plain-text instructions for the compaction summary. No JSON: Claude Code discards a PreCompact hook's `systemMessage`.
    After compaction SessionStart runs again with `source: compact` and inlines SESSION.md + the snapshot in a `<memory-record>` frame, within the 10,000-character hook-context cap (sheds the snapshot first, then falls back to a read instruction). A session compacted while idle gets no `compact` event; it is handed the same record on its next `source: resume`, once per compaction — the snapshot's `session:` + `generated:` against the `.compact-handed-back` stamp.
-3. **PostToolUse** (`hooks/post-tool-use.sh`) — appends an `[auto]` line to SESSION.md for a new git commit or an edit of `CLAUDE.md` / `.claude-docs/*.md`. Two pure-bash gates exit before any interpreter is spawned.
+3. **PostToolUse** (`hooks/post-tool-use.sh`) — appends an `[auto]` line to SESSION.md for a new git commit or an edit of `CLAUDE.md` / `.claude-docs/*.md`, ending in the record stamp. Two pure-bash gates exit before any interpreter is spawned.
+4. **UserPromptSubmit** (`hooks/user-prompt-submit.sh`) — counts a session's requests in `debug/turns/<session id>` and creates `debug/turns/<session id>.start` on the first one. On request N (default 3) it compares SESSION.md's mtime with that marker and, when the file is not newer, emits one `additionalContext` line. Pure bash.
+5. **PreToolUse** (`hooks/pre-tool-use.sh`) — the write guard. Gate 1: a memory-file name anywhere in the raw event; gate 2: the tool name. Then `bin/lib/secret-patterns.sh` scans what the call would add. A finding is answered with `permissionDecision: deny` and exit 0; anything else is silence.
 
-All three fail open: `set -euo pipefail` + an ERR trap that logs and exits 0 with fallback JSON. A hook must never block a session or a tool call.
+The start marker is shared: PostToolUse re-touches it after its own append when the session had been silent (an auto-captured line is not the model's write), and PreCompact reads it to tell a silent session's summary that it is the only record.
+
+What SessionStart adds to the context since v6.25.0, each as its own note: the Brief of `project.md` in a `<memory-record kind="project-brief">` frame (`_project_brief` in `slug.sh`), the record stamp (`_git_position` + `_record_stamp`), the task folder (`bin/lib/repo-config.sh`, from `<repo>/.claude-memory`), the session scope and profile, and marked lines that are gone (`bin/lib/user-lines.sh`). When the context does not fit the cap, the brief is shed before the snapshot.
+
+All five fail open: `set -euo pipefail` + an ERR trap that logs and exits 0 with fallback JSON. A hook must never block a session or a tool call.
 
 ## Shared libraries (`bin/lib/`, sourced)
 
 - `slug.sh` — `_resolve_project`: which `~/.claude/projects/<slug>` belongs to this session. Order: `transcript_path` from hook stdin → formula → legacy-formula directory. **Single source of truth** — hooks, `doctor.sh` and `/session-end` all go through it.
+  Since v6.25.0 the same file answers *where `project.md` lives* (`_resolve_project_file`: the remote-keyed file if it exists, else an existing path-keyed one, else the remote key for a new file) and holds `_remote_key` / `_remote_slug` / `_remote_alias`, the stamp helpers, `_project_brief` and the scope parser.
+- `user-lines.sh` — `_user_lines_check file [accept]`: compares the `[user YYYY-MM-DD]` lines of a file with the sidecar `.<name>.user-lines` next to it.
+- `repo-config.sh` — `_task_folder repo-root branch`: reads `<repo>/.claude-memory`; rejects absolute paths, `..` and backslashes.
+- `secret-patterns.sh` — the pattern table and `_secret_scan_stream label [private_ok]`; prints `label:line: kind`, never the matched text.
 - `diag.sh` — `_diag hook outcome note` → `debug/hook-diag.jsonl`. Summarized by `doctor.sh`.
 - `validate-json.sh` — `_cmd_runs` / `_json_parser` (python3 → node → jq, probing that the interpreter actually executes) + JSON validation via stdin.
 - `paths.sh` — PATH augmentation for Node/npm tools under Git Bash. Every function here must return 0: it is sourced by `set -e` scripts.
@@ -43,7 +53,8 @@ All three fail open: `set -euo pipefail` + an ERR trap that logs and exits 0 wit
 ## State under `~/.claude` (none of it in git)
 
 - `projects/<slug>/memory/{SESSION.md,project.md}` — L2 / L1-fallback; `compact-snapshot.md` — machine-written at every compaction, replaced each time; `.compact-handed-back` — `<session id> <snapshot time>` of the last compaction whose record was handed back; `.auto-last-commit` — sha of the last auto-captured commit; `raw/transcripts/` — exported transcripts.
-- `debug/hook-trace.log` (free text) and `debug/hook-diag.jsonl` (structured) — both rotated to 2000 lines once a day by SessionStart.
+- `projects/git-<host>--<owner>--<repo>/memory/project.md` — project notes keyed by the git remote; `memory/.project-aliases` — `old-key new-key` lines written by `rekey.sh --from`. Sidecars `.IDENTITY.md.user-lines` / `.project.md.user-lines` sit next to the file they describe.
+- `debug/hook-trace.log` (free text) and `debug/hook-diag.jsonl` (structured) — both rotated to 2000 lines once a day by SessionStart. `debug/turns/` — per-session request counters and start markers, cleared after 7 days by the same rotation.
 - `.memory-version`, `.memory-source` — written by `install.sh`, read by `update.sh` and the version nudge.
 - Markers: `.qmd-last-refresh` (refresh kicked), `.qmd-last-refresh-done` (refresh finished), `.version-check`. Logs: `logs/qmd-refresh.log`, `logs/recall-misses.log`. Flags: `.session-compress-disabled`, `.transcript-export-disabled`.
 
@@ -51,6 +62,7 @@ All three fail open: `set -euo pipefail` + an ERR trap that logs and exits 0 wit
 
 - `bin/doctor.sh` — the *install*: files, settings.json, duplicate registrations, CRLF, dynamic self-test of installed hooks, split memory directories, hook outcomes.
 - `bin/memory-eval.sh` — the *usefulness*: canned questions in `.claude-docs/eval-questions.md`, each answered by `recall.sh --no-memory`; passes when a returned file holds the expected text. Runs in `tests/memory-eval.bats` against this repo's own docs.
+- `bin/user-lines.sh`, `bin/secret-scan.sh`, `bin/rekey.sh` — the three checks above as commands; `vault-doctor.sh` runs the first two and suggests the third.
 - `bin/vault-doctor.sh` — the *content*: IDENTITY size, SESSION size/staleness, `.claude-docs` frontmatter / orphans / links, including the doc index in the repo's `CLAUDE.md`; `src:` citations (file / symbol still there, commits since the cited one); CLAUDE.md diet (length, lines copied from README).
 
 ## Tests and CI

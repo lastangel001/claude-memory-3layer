@@ -5,13 +5,24 @@ project: <NAME>
 
 # Project: <NAME>
 
-<!-- L1 layer. Loaded on every session start for this project (cwd-derived slug).
-     Lives at ~/.claude/projects/<slug>/memory/project.md
+<!-- L1 layer. Lives at the path the SessionStart hook names: keyed by the git remote
+     when the repository has one (~/.claude/projects/git-<host>--<owner>--<repo>/memory/project.md),
+     by the working directory otherwise (~/.claude/projects/<slug>/memory/project.md).
+     At session start the hook inlines ONLY the "Brief" section below and the last
+     Timeline lines; the rest is read on demand or found by /recall.
      This file persists across sessions. Promote into it ONLY on explicit "remember/запомни".
      Highest-leverage section is "Known gotchas" — fill it as you discover non-obvious foot-guns.
      Prose style: compressed caveman notation (same rule and toggle as SESSION.md). -->
 
+## Brief
+
+<!-- What EVERY session in this project needs, and nothing else. Hard cap: 3000
+     characters — over it the hook stops inlining and tells the agent to trim.
+     Ends at the next "##" heading. -->
+
 <1-2 line elevator pitch — what this project is and why it exists>
+- <the two or three facts a session must not start without: where the code runs, how it ships, what is off limits>
+- <the gotcha that bites most often — one line; details stay in "Known gotchas" below>
 
 ## Repository
 
@@ -63,6 +74,12 @@ project: <NAME>
 
 - [done] <milestone>
 - [todo] <milestone>
+
+## Timeline
+
+<!-- One line per finished task, appended at wrap-up: "- YYYY-MM-DD: <task> — <outcome>".
+     A line the user asked to keep ends in "[user YYYY-MM-DD]" and is never removed
+     or reworded without their permission (bin/user-lines.sh checks). -->
 
 <!-- Optional sections to add when relevant:
      ## Domain knowledge — non-obvious data shapes, business rules

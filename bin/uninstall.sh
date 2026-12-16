@@ -45,13 +45,13 @@ rm_file() {
 }
 
 # Files install.sh lays down (kept in sync with install.sh).
-HOOKS=(session-start.sh pre-compact.sh post-tool-use.sh)
+HOOKS=(session-start.sh pre-compact.sh post-tool-use.sh user-prompt-submit.sh pre-tool-use.sh)
 COMMANDS=(recall.md codemap.md memory.md memstat.md onboard-memory.md
           migrate-legacy-memory.md session-end.md memory-eval.md)
 BINS=(codemap.sh doctor.sh memstat.sh merge-settings.sh onboard-report.sh
       transcript-export.sh compact-snapshot.sh recall.sh memory-eval.sh update.sh mcp-recall.mjs vault-doctor.sh
-      gen-index.sh uninstall.sh)
-LIBS=(slug.sh diag.sh paths.sh validate-json.sh)
+      gen-index.sh uninstall.sh user-lines.sh secret-scan.sh rekey.sh)
+LIBS=(slug.sh diag.sh paths.sh validate-json.sh user-lines.sh repo-config.sh secret-patterns.sh)
 
 say ""
 say "=== claude-memory-3layer uninstaller ==="
@@ -84,7 +84,8 @@ if [[ -f "$settings" ]]; then
     if _cmd_runs python3; then
       _stripped=$(python3 - "$settings" <<'PYEOF' 2>/dev/null || true
 import sys, json
-ours = ("hooks/session-start.sh", "hooks/pre-compact.sh", "hooks/post-tool-use.sh")
+ours = ("hooks/session-start.sh", "hooks/pre-compact.sh", "hooks/post-tool-use.sh",
+        "hooks/user-prompt-submit.sh", "hooks/pre-tool-use.sh")
 d = json.load(open(sys.argv[1]))
 hooks = d.get("hooks", {})
 for event in list(hooks.keys()):
@@ -108,7 +109,8 @@ PYEOF
     elif _cmd_runs node; then
       _stripped=$(node - "$settings" <<'JSEOF' 2>/dev/null || true
 const fs = require('fs');
-const ours = ["hooks/session-start.sh", "hooks/pre-compact.sh", "hooks/post-tool-use.sh"];
+const ours = ["hooks/session-start.sh", "hooks/pre-compact.sh", "hooks/post-tool-use.sh",
+              "hooks/user-prompt-submit.sh", "hooks/pre-tool-use.sh"];
 const d = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const hooks = d.hooks || {};
 for (const event of Object.keys(hooks)) {

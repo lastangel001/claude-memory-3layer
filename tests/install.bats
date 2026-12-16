@@ -121,6 +121,58 @@ EOF
   grep -q '"model": "keep-me"' "$TEST_HOME/settings.json"
 }
 
+@test "upgrade from a three-hook install adds UserPromptSubmit and PreToolUse (v6.25.0)" {
+  mkdir -p "$TEST_HOME"
+  cat > "$TEST_HOME/settings.json" <<'EOF'
+{
+  "model": "keep-me",
+  "hooks": {
+    "SessionStart": [
+      {"matcher": "*", "hooks": [{"type": "command", "command": "bash ~/.claude/hooks/session-start.sh"}]}
+    ],
+    "PreCompact": [
+      {"matcher": "*", "hooks": [{"type": "command", "command": "bash ~/.claude/hooks/pre-compact.sh"}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "Bash|PowerShell|Write|Edit|MultiEdit", "hooks": [{"type": "command", "command": "bash ~/.claude/hooks/post-tool-use.sh", "async": true}]}
+    ],
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "bash ~/other-tool/guard.sh"}]}
+    ]
+  }
+}
+EOF
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/install.sh"
+  [ "$status" -eq 0 ]
+  grep -q 'hooks/user-prompt-submit.sh' "$TEST_HOME/settings.json"
+  grep -q 'hooks/pre-tool-use.sh'       "$TEST_HOME/settings.json"
+  grep -q '"matcher": "Write|Edit|MultiEdit|Bash|PowerShell"' "$TEST_HOME/settings.json"
+  # Another tool's PreToolUse hook and unrelated keys survive.
+  grep -q 'other-tool/guard.sh' "$TEST_HOME/settings.json"
+  grep -q '"model": "keep-me"'  "$TEST_HOME/settings.json"
+  # The write guard must be able to refuse: it is never registered as async.
+  source "$REPO_ROOT/bin/lib/validate-json.sh"
+  _validate_json_stream < "$TEST_HOME/settings.json"
+  ! grep -A3 'hooks/pre-tool-use.sh' "$TEST_HOME/settings.json" | grep -q '"async": true'
+  # Second run: nothing left to add.
+  cp "$TEST_HOME/settings.json" "$TEST_HOME/settings.before"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/install.sh"
+  [ "$status" -eq 0 ]
+  cmp -s "$TEST_HOME/settings.json" "$TEST_HOME/settings.before"
+}
+
+@test "uninstall removes the two new hooks from settings.json and from disk" {
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/install.sh"
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_HOME/hooks/pre-tool-use.sh" ]
+  run env CLAUDE_HOME="$TEST_HOME" bash "$TEST_HOME/bin/uninstall.sh" --yes
+  [ "$status" -eq 0 ]
+  [ ! -f "$TEST_HOME/hooks/pre-tool-use.sh" ]
+  [ ! -f "$TEST_HOME/hooks/user-prompt-submit.sh" ]
+  [ ! -f "$TEST_HOME/bin/secret-scan.sh" ]
+  ! grep -q 'pre-tool-use.sh\|user-prompt-submit.sh' "$TEST_HOME/settings.json"
+}
+
 @test "re-running install on an up-to-date settings.json rewrites nothing" {
   run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/install.sh"
   [ "$status" -eq 0 ]
@@ -159,7 +211,11 @@ EOF
 EOF
   run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/install.sh"
   [ "$status" -eq 0 ]
-  ! grep -q 'Bash|PowerShell' "$TEST_HOME/settings.json"
+  # The combined PostToolUse group keeps "*": our narrow PostToolUse matcher is
+  # not forced onto the other tool's hook. (PreToolUse, added in v6.25.0, has
+  # its own matcher that also names Bash and PowerShell — hence the full string.)
+  ! grep -q '"matcher": "Bash|PowerShell|Write|Edit|MultiEdit"' "$TEST_HOME/settings.json"
+  grep -q 'other-tool/ptu.sh' "$TEST_HOME/settings.json"
 }
 
 @test "--native-memory=off writes autoMemoryEnabled:false and keeps everything else" {

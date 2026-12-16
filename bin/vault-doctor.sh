@@ -3,7 +3,10 @@
 # checks the INSTALL). Deterministic, no LLM. Two scopes:
 #
 #   A. Account memory ($CLAUDE_HOME): IDENTITY.md size, SESSION.md oversize,
-#      stale sessions (>N days), transcript-export retention.
+#      stale sessions (>N days), transcript-export retention; project.md — a
+#      Brief over its cap, a large file with no Brief, notes still keyed by
+#      path in a repository that has a remote; `[user YYYY-MM-DD]` lines that
+#      are gone or changed; secrets in memory files (kind only, never the value).
 #   B. Current repo .claude-docs/ (if cwd is a repo with one): missing
 #      frontmatter, broken relative md links (incl. the doc index in the repo's
 #      CLAUDE.md), docs orphaned from index.md, stale `src:` citations, and an
@@ -29,6 +32,11 @@ CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 STALE_DAYS="${VAULT_STALE_DAYS:-30}"
 IDENTITY_MAX_LINES=25
 SESSION_MAX_BYTES=8192
+BRIEF_MAX_CHARS=3000                                    # what session-start.sh will inline
+PROJECT_NOBRIEF_MAX_BYTES=8192                          # above this a project.md should have a Brief
+_vd_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/slug.sh
+[[ -f "$_vd_here/lib/slug.sh" ]] && source "$_vd_here/lib/slug.sh"
 TRANSCRIPT_MAX_BYTES="${TRANSCRIPT_MAX_BYTES:-307200}"   # 300 KB, matches transcript-export
 CITE_MAX_COMMITS="${VAULT_CITE_COMMITS:-5}"
 L1A_MAX_LINES="${VAULT_L1A_MAX_LINES:-200}"            # Claude Code's own guidance for a CLAUDE.md
@@ -142,6 +150,91 @@ if [[ $_tx_dirs -eq 0 ]]; then
   ok "No transcript exports (feature opt-in / not yet run)"
 else
   ok "$_tx_dirs project(s) with transcripts, ${_tx_total}B total"
+fi
+say ""
+
+# ─────────────────────────────────────────────
+# A4. project.md — the Brief, and how the notes are keyed
+# ─────────────────────────────────────────────
+say "Project notes ($CLAUDE_HOME/projects/*/memory/project.md):"
+_proj_n=0; _proj_bad=0
+if declare -F _project_brief >/dev/null 2>&1; then
+  for pf in "$CLAUDE_HOME/projects"/*/memory/project.md; do
+    _proj_n=$((_proj_n + 1))
+    proj=$(basename "$(dirname "$(dirname "$pf")")")
+    _b=$(_project_brief "$pf")
+    bytes=$(wc -c < "$pf" 2>/dev/null | tr -d ' ')
+    [[ -z "$bytes" ]] && bytes=0
+    if [[ ${#_b} -gt $BRIEF_MAX_CHARS ]]; then
+      warn "$proj: Brief is ${#_b} chars (cap $BRIEF_MAX_CHARS) — not inlined at session start; trim it to what every session needs"
+      _proj_bad=1
+    elif [[ -z "$_b" && "$bytes" -gt "$PROJECT_NOBRIEF_MAX_BYTES" ]]; then
+      warn "$proj: project.md ${bytes}B with no Brief section — read whole at every start; add '## Brief' (up to $BRIEF_MAX_CHARS chars)"
+      _proj_bad=1
+    fi
+  done
+  if [[ $_proj_n -eq 0 ]]; then
+    ok "No project.md files yet"
+  elif [[ $_proj_bad -eq 0 ]]; then
+    ok "$_proj_n project.md file(s): Brief sections within the cap"
+  fi
+  # The repository we are in: are its notes still keyed by path?
+  if declare -F _resolve_project_file >/dev/null 2>&1 && git rev-parse --show-toplevel >/dev/null 2>&1; then
+    _resolve_project
+    _resolve_project_file "$PWD"
+    # shellcheck disable=SC2154  # set by _resolve_project_file
+    if [[ -n "$project_key" && "$project_file_source" != "remote" && -f "$project_path_file" ]]; then
+      warn "this repository's project.md is keyed by path, not by its remote ($project_key) — another clone or a subdirectory session will not see it; run: bash ~/.claude/bin/rekey.sh --move"
+    elif [[ "$project_file_source" == "remote" && -f "$project_file" && -f "$project_path_file" && "$project_path_file" != "$project_file" ]]; then
+      warn "this repository has project.md under both the remote key and the path key — merge the path-keyed one by hand: $project_path_file"
+    fi
+  fi
+else
+  warn "bin/lib/slug.sh not found next to vault-doctor.sh — project.md checks skipped"
+fi
+say ""
+
+# ─────────────────────────────────────────────
+# A5. Lines the user asked to keep
+# ─────────────────────────────────────────────
+say "Lines the user asked to keep ([user YYYY-MM-DD]):"
+if [[ -f "$_vd_here/user-lines.sh" ]]; then
+  _ul_out=$(CLAUDE_HOME="$CLAUDE_HOME" bash "$_vd_here/user-lines.sh" 2>/dev/null); _ul_rc=$?
+  if [[ $_ul_rc -eq 0 ]]; then
+    ok "${_ul_out#user-lines: }"
+  else
+    while IFS= read -r _l; do
+      case "$_l" in
+        *"gone or changed:") warn "$_l" ;;
+        "    "*)             say "  $_l" ;;
+      esac
+    done <<< "$_ul_out"
+    say "      put them back, or — when the user agreed — bash ~/.claude/bin/user-lines.sh --accept <file>"
+  fi
+else
+  warn "user-lines.sh not found next to vault-doctor.sh — check skipped"
+fi
+say ""
+
+# ─────────────────────────────────────────────
+# A6. Secrets in memory files
+# ─────────────────────────────────────────────
+say "Secrets in memory files (kind only — never the value):"
+if [[ -f "$_vd_here/secret-scan.sh" ]]; then
+  _sec_args=(--memory)
+  if _sec_root=$(git rev-parse --show-toplevel 2>/dev/null) && [[ -n "$_sec_root" ]]; then
+    [[ -d "$_sec_root/.claude-docs" ]] && _sec_args+=("$_sec_root/.claude-docs")
+    [[ -f "$_sec_root/CLAUDE.md" ]]    && _sec_args+=("$_sec_root/CLAUDE.md")
+  fi
+  _sec_out=$(CLAUDE_HOME="$CLAUDE_HOME" bash "$_vd_here/secret-scan.sh" "${_sec_args[@]}" 2>/dev/null); _sec_rc=$?
+  if [[ $_sec_rc -eq 0 ]]; then
+    ok "No secrets found in account memory${_sec_root:+ or the docs of this repository}"
+  else
+    while IFS= read -r _l; do [[ -n "$_l" ]] && warn "$_l"; done <<< "$_sec_out"
+    say "      replace the value with the name of its environment variable or file; a reviewed false positive: end the line with secret-scan:allow"
+  fi
+else
+  warn "secret-scan.sh not found next to vault-doctor.sh — check skipped"
 fi
 say ""
 

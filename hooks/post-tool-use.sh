@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # PostToolUse hook — selectively auto-captures high-signal tool events to SESSION.md.
 #
+# Every captured line carries the record stamp `[rev: <sha>[+] branch: <name>
+# session: <id>]` (v6.25.0).
+#
 # Captured patterns (minimal, low-noise):
 #   Bash/PowerShell that produced a NEW git commit → Decisions entry "<sha> <subject>"
 #   Write/Edit/MultiEdit of **/CLAUDE.md           → Decisions entry (L1a in-repo update)
@@ -129,14 +132,31 @@ if [[ ! -f "$session_file" ]]; then exit 0; fi
 # five edits to gotchas.md are one fact, and every append makes the model's
 # next Write to SESSION.md fail once with "file modified since read".
 
+# Each captured line ends with the record stamp — revision, branch, session —
+# so the fact can be checked later without trusting who wrote it. The stamp is
+# not part of the dedup key: the same edit at a later revision is still one fact.
+#
+# The UserPromptSubmit hook treats "SESSION.md is newer than the session's
+# start marker" as "the session has written". This append is not the model's
+# write: when the session was silent before it, the marker is moved forward so
+# it still reads as silent.
+
 ts=$(date -u +%H:%M 2>/dev/null || echo "??:??")
+_sid=$(_session_id_from_json "$input")
+_start_marker=""
+[[ -n "$_sid" ]] && _start_marker="$CLAUDE_HOME/debug/turns/${_sid}.start"
 
 capture() {
-  local label="$1" detail="$2"
+  local label="$1" detail="$2" stamp="" silent=0
   if grep -qF -- "[auto] ${label}: ${detail}" "$session_file" 2>/dev/null; then
     return 0
   fi
-  printf -- '- [%s] [auto] %s: %s\n' "$ts" "$label" "$detail" >> "$session_file" 2>/dev/null || true
+  _git_position "${tool_cwd:-$PWD}"
+  stamp=$(_record_stamp "$_sid")
+  stamp="${stamp//[^A-Za-z0-9 :+._\/-]/}"
+  if [[ -n "$_start_marker" && -f "$_start_marker" && ! "$session_file" -nt "$_start_marker" ]]; then silent=1; fi
+  printf -- '- [%s] [auto] %s: %s%s\n' "$ts" "$label" "$detail" "${stamp:+ [${stamp}]}" >> "$session_file" 2>/dev/null || true
+  if [[ $silent -eq 1 ]]; then touch "$_start_marker" 2>/dev/null || true; fi
   echo "[$(date -Iseconds)] PostToolUse captured: ${label}: ${detail}" \
     >> "$CLAUDE_HOME/debug/hook-trace.log" 2>/dev/null || true
   declare -F _diag >/dev/null 2>&1 && _diag PostToolUse ok "captured=${label// /-}"
