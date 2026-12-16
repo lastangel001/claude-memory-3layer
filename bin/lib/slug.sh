@@ -28,7 +28,7 @@
 #      SESSION.md but the legacy one does, so an upgrade never hides existing
 #      memory. doctor.sh reports such directories for a manual move.
 
-# Echo the "transcript_path" value from a hook stdin JSON blob with every path
+# Echo a string field of a hook stdin JSON blob (transcript_path, file_path) with every path
 # separator normalized to "/" (C:/Users/u/.claude/projects/<slug>/<id>.jsonl),
 # or nothing. Pure bash on purpose: hooks run on every event, an interpreter
 # spawn costs 100+ ms on Git Bash.
@@ -36,9 +36,9 @@
 # The substitutions below are deliberately UNQUOTED assignments with the
 # separator kept in a variable: backslash patterns inside "${var//…}" are
 # parsed differently across bash versions and inside eval.
-_transcript_path_from_json() {
-  local json="${1:-}" tp="" sep=$'\x01'
-  local re='"transcript_path"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+_json_path_field() {  # $1 = JSON, $2 = field name -> the string value as a "/" path
+  local json="${1:-}" field="${2:-}" tp="" sep=$'\x01'
+  local re='"'"$field"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
   if [[ "$json" =~ $re ]]; then
     tp=${BASH_REMATCH[1]}
     # JSON "\\" is one path backslash. Park it first: in C:\\users\\… the pair
@@ -54,6 +54,8 @@ _transcript_path_from_json() {
   fi
   printf '%s' "$tp"
 }
+
+_transcript_path_from_json() { _json_path_field "${1:-}" transcript_path; }
 
 # Echo the "session_id" value from a hook stdin JSON blob, or nothing.
 _session_id_from_json() {
@@ -171,4 +173,209 @@ _native_path() {
     esac
   fi
   printf '%s' "$p"
+}
+
+# --- Git position: revision, branch, dirty flag (v6.25.0) ---------------------
+# One git call. Sets $git_rev (7 chars, empty outside a repository or before the
+# first commit), $git_branch ("detached" for a detached HEAD) and $git_dirty
+# ("+" when tracked files differ from HEAD, else empty; untracked files do not
+# count — `-uno` keeps the call cheap in large trees).
+# shellcheck disable=SC2034  # outputs are consumed by the sourcing script
+_git_position() {
+  local _cwd="${1:-$PWD}" _out _line
+  git_rev=""; git_branch=""; git_dirty=""
+  _out=$(git -C "$_cwd" status --porcelain=v2 --branch -uno 2>/dev/null) || return 0
+  while IFS= read -r _line; do
+    _line="${_line%$'\r'}"
+    case "$_line" in
+      "# branch.oid "*)  git_rev="${_line#\# branch.oid }" ;;
+      "# branch.head "*) git_branch="${_line#\# branch.head }" ;;
+      "#"*) ;;
+      ?*) git_dirty="+" ;;
+    esac
+  done <<< "$_out"
+  [[ "$git_rev" == "(initial)" ]] && git_rev=""
+  git_rev="${git_rev:0:7}"
+  [[ "$git_branch" == "(detached)" ]] && git_branch="detached"
+  return 0
+}
+
+# Echo the record stamp `rev: <sha>[+] branch: <name> session: <id>` built from
+# the variables _git_position set and a session id ($1, shortened to 8 chars).
+# Parts that are unknown are left out; echoes nothing when all are.
+_record_stamp() {
+  local _sid="${1:-}" _s=""
+  [[ -n "${git_rev:-}" ]]    && _s="rev: ${git_rev}${git_dirty:-}"
+  [[ -n "${git_branch:-}" ]] && _s="${_s}${_s:+ }branch: ${git_branch}"
+  [[ -n "$_sid" ]]           && _s="${_s}${_s:+ }session: ${_sid:0:8}"
+  printf '%s' "$_s"
+}
+
+# --- project.md keyed by the git remote (v6.25.0) -----------------------------
+# The path slug gives one project several memories: a second clone, a moved
+# folder, a subdirectory session. The remote is the same in all of them.
+
+# Echo `host/owner/repo` (lower case) for a remote URL; nothing for a local
+# path, a file:// URL or anything unrecognised.
+_remote_key() {
+  local url="${1:-}" host="" path=""
+  url="${url%$'\r'}"
+  url="${url%/}"
+  url="${url%.git}"
+  case "$url" in file:*|/*|.*|"") return 0 ;; esac
+  if [[ "$url" =~ ^[A-Za-z][A-Za-z0-9+.-]*://([^/]+)/(.+)$ ]]; then
+    host="${BASH_REMATCH[1]}"; path="${BASH_REMATCH[2]}"
+  elif [[ "$url" =~ ^([^/:@]+@)?([^/:@]+):([^/].*)$ ]]; then   # scp form: git@host:owner/repo
+    host="${BASH_REMATCH[2]}"; path="${BASH_REMATCH[3]}"
+    [[ ${#host} -le 1 ]] && return 0                          # C:/repos/x is a drive, not a host
+  else
+    return 0
+  fi
+  host="${host##*@}"     # user[:password]@
+  host="${host%%:*}"     # :port
+  path="${path%/}"
+  [[ -n "$host" && -n "$path" ]] || return 0
+  local key="${host}/${path}"
+  printf '%s' "${key,,}"
+}
+
+# Echo the project directory name for a remote key:
+# github.com/owner/repo -> git-github-com--owner--repo. A path slug starts with
+# "-" (unix) or "X--" (Windows drive), so the two name spaces cannot collide.
+_remote_slug() {
+  local key="${1:-}" part out="" parts=()
+  [[ -n "$key" ]] || return 0
+  IFS=/ read -r -a parts <<< "$key"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    [[ -n "$part" ]] || continue
+    part="${part//[^a-zA-Z0-9]/-}"
+    out="${out}${out:+--}${part}"
+  done
+  [[ -n "$out" ]] && printf 'git-%s' "$out"
+  return 0
+}
+
+# Echo the key an alias file maps $1 to, or $1 itself. The file
+# ($CLAUDE_HOME/memory/.project-aliases, written by bin/rekey.sh) holds
+# `old-key new-key` lines: a clone that still names the old remote keeps
+# reading the notes that moved with the new one.
+_remote_alias() {
+  local key="${1:-}" f="${CLAUDE_HOME:-$HOME/.claude}/memory/.project-aliases" old new hops=0
+  if [[ -n "$key" && -f "$f" ]]; then
+    while [[ $hops -lt 5 ]]; do
+      local hit=""
+      while read -r old new _; do
+        new="${new%$'\r'}"
+        if [[ "$old" == "$key" && -n "$new" && "$new" != "$key" ]]; then hit="$new"; break; fi
+      done < "$f"
+      [[ -n "$hit" ]] || break
+      key="$hit"; hops=$((hops + 1))
+    done
+  fi
+  printf '%s' "$key"
+}
+
+# Echo the remote key of the repository at $1 (default cwd): `origin`, or the
+# only remote when there is no origin; aliases applied. Nothing when there is
+# no usable remote or CLAUDE_MEMORY_REMOTE_KEY=0.
+_project_remote_key() {
+  local _cwd="${1:-$PWD}" _url="" _remotes=""
+  [[ "${CLAUDE_MEMORY_REMOTE_KEY:-1}" == "0" ]] && return 0
+  _url=$(git -C "$_cwd" remote get-url origin 2>/dev/null || true)
+  if [[ -z "$_url" ]]; then
+    _remotes=$(git -C "$_cwd" remote 2>/dev/null || true)
+    _remotes="${_remotes//$'\r'/}"
+    if [[ -n "$_remotes" && "$_remotes" != *$'\n'* ]]; then
+      _url=$(git -C "$_cwd" remote get-url "$_remotes" 2>/dev/null || true)
+    fi
+  fi
+  [[ -n "$_url" ]] || return 0
+  _remote_alias "$(_remote_key "$_url")"
+}
+
+# Decide which project.md this session uses. Call after _resolve_project.
+# Sets:
+#   $project_file        — absolute path
+#   $project_file_source — remote | worktree | path
+#   $project_key         — host/owner/repo, or empty
+#   $project_path_file   — the path-keyed file (the main checkout's for a linked
+#                          worktree); differs from $project_file when the remote
+#                          key is in use
+# Order: the remote-keyed file when it exists; else the path-keyed file when IT
+# exists (an upgrade never hides or silently moves notes — bin/rekey.sh moves
+# them); else, for a project with no notes yet, the remote-keyed path.
+# shellcheck disable=SC2034,SC2154  # outputs for the sourcing script; project_dir from _resolve_project
+_resolve_project_file() {
+  local _cwd="${1:-$PWD}" _home="${CLAUDE_HOME:-$HOME/.claude}" _wt="" _wt_slug="" _rslug=""
+  # Stands on its own: a caller that has not resolved the project yet gets it
+  # resolved here, instead of a path built from an empty directory name.
+  [[ -n "${project_dir:-}" ]] || _resolve_project
+  project_path_file="${project_dir}/memory/project.md"
+  project_file_source="path"
+  project_key=""
+  _wt=$(_main_worktree_root "$_cwd" || true)
+  if [[ -n "$_wt" ]]; then
+    _wt_slug=$( _compute_slug "$_wt"; printf '%s' "$slug" )
+    if [[ -n "$_wt_slug" ]]; then
+      project_path_file="$_home/projects/${_wt_slug}/memory/project.md"
+      project_file_source="worktree"
+    fi
+  fi
+  project_file="$project_path_file"
+  project_key=$(_project_remote_key "$_cwd" || true)
+  if [[ -n "$project_key" ]]; then
+    _rslug=$(_remote_slug "$project_key")
+    if [[ -n "$_rslug" ]]; then
+      local _remote_file="$_home/projects/${_rslug}/memory/project.md"
+      if [[ -f "$_remote_file" || ! -f "$project_path_file" ]]; then
+        project_file="$_remote_file"
+        project_file_source="remote"
+      fi
+    fi
+  fi
+  return 0
+}
+
+# --- Session scope (v6.25.0) --------------------------------------------------
+# CLAUDE_MEMORY_SCOPE limits what /recall and the memory MCP tools search:
+#   unset or "all"  — every project (the behaviour before v6.25.0)
+#   "self"          — this project only
+#   a list          — this project plus the named ones; comma or space
+#                     separated; a project directory name (C--dev-app) or a
+#                     remote key (github.com/owner/repo)
+# It keeps other projects' memory out of a context. It is NOT an access
+# boundary: the files stay readable to anything that opens them by path.
+_memory_scope_active() {
+  [[ -n "${CLAUDE_MEMORY_SCOPE:-}" && "${CLAUDE_MEMORY_SCOPE}" != "all" ]]
+}
+
+# Echo the project directory names the scope adds to the session's own, one per line.
+_memory_scope_list() {
+  local raw="${CLAUDE_MEMORY_SCOPE:-}" w words=()
+  raw="${raw//,/ }"
+  read -r -a words <<< "$raw"
+  for w in ${words[@]+"${words[@]}"}; do
+    case "$w" in self|all|"") continue ;; esac
+    if [[ "$w" == */* ]]; then
+      w=$(_remote_slug "${w,,}")
+    fi
+    if [[ "$w" =~ ^[A-Za-z0-9-]+$ ]]; then printf '%s\n' "$w"; fi
+  done
+  return 0
+}
+
+# --- The Brief of a project.md (v6.25.0) --------------------------------------
+# Print the Brief section of the file $1: from a `# Brief` or `## Brief` heading
+# to the next heading of the same or a higher level. Headings inside fenced
+# code blocks do not count. Prints nothing when the file has no Brief.
+# The SessionStart hook inlines it (up to 3000 characters) instead of having
+# the agent read the whole file; vault-doctor.sh measures it the same way.
+_project_brief() {
+  [[ -f "${1:-}" ]] || return 0
+  tr -d '\r' < "$1" 2>/dev/null | awk '
+    /^```/ { fence = !fence }
+    !on && !fence && /^##? Brief[[:space:]]*$/ { on = 1; lvl = length($1); next }
+    on && !fence && /^##? / { if (length($1) <= lvl) exit }
+    on { print }' || true
+  return 0
 }

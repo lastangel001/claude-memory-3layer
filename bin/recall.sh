@@ -16,6 +16,14 @@
 #                     With --here: this project only. Answers "what was I doing
 #                     on X last week?" — recency, not relevance; needs no qmd.
 #
+# Session limits (environment, see bin/lib/slug.sh):
+#   CLAUDE_MEMORY_SCOPE     unset/"all" = every project; "self" = this project;
+#                           a list = this project plus the named ones. A limited
+#                           search goes through ripgrep/grep (qmd has no path filter).
+#   CLAUDE_MEMORY_IDENTITY  when set (off, or a replacement file) the L0
+#                           directory ~/.claude/memory is left out of the search.
+#   They keep memory out of a context; they are not an access boundary.
+#
 # Sections printed (markdown):
 #   ## Memory      — account memory: ~/.claude/memory + ~/.claude/projects/*/memory
 #                    via qmd when installed, ripgrep/grep ranking otherwise
@@ -46,6 +54,30 @@ source "$_here/lib/slug.sh"
 # shellcheck source=lib/diag.sh
 [[ -f "$_here/lib/diag.sh" ]] && source "$_here/lib/diag.sh"
 export QMD_LLAMA_GPU="${QMD_LLAMA_GPU:-none}"   # Vulkan default crashes on some Windows GPUs
+
+# This project's memory directories: the path-keyed one (SESSION.md,
+# transcripts) and, when project.md is keyed by the git remote, that one too.
+# Then the directories CLAUDE_MEMORY_SCOPE adds.
+own_dirs=(); scope_dirs=()
+_project_dirs() {
+  local d s
+  project_file=""        # set by _resolve_project_file; named here so shellcheck sees an assignment
+  _resolve_project
+  _resolve_project_file "$PWD"
+  own_dirs=()
+  # shellcheck disable=SC2154  # project_dir / project_file set by the sourced resolvers
+  [[ -d "$project_dir/memory" ]] && own_dirs+=("$project_dir/memory")
+  d="${project_file%/*}"
+  [[ -d "$d" && "$d" != "$project_dir/memory" ]] && own_dirs+=("$d")
+  # shellcheck disable=SC2206  # the +"…" form is the quoted expansion, safe for an empty array
+  scope_dirs=(${own_dirs[@]+"${own_dirs[@]}"})
+  while IFS= read -r s; do
+    d="$CLAUDE_HOME/projects/$s/memory"
+    [[ -n "$s" && -d "$d" ]] || continue
+    case " ${scope_dirs[*]-} " in *" $d "*) ;; *) scope_dirs+=("$d") ;; esac
+  done < <(_memory_scope_list)
+  return 0
+}
 
 # Escape a literal for use as a basic regular expression. Needed because
 # `grep -i -F` cannot be used: GNU grep 3.0 (the one Git for Windows ships)
@@ -78,17 +110,21 @@ query="${words[*]:-}"
 # Across projects, sorted by date, that is a work log nobody had to write twice.
 if [[ $timeline -eq 1 ]]; then
   [[ $limit_set -eq 0 ]] && limit=20
-  _resolve_project
+  _project_dirs
   tl_files=()
-  # shellcheck disable=SC2154  # project_dir set by sourced _resolve_project
+  tl_label="all projects"
   if [[ $here -eq 1 ]]; then
-    [[ -f "$project_dir/memory/project.md" ]] && tl_files+=("$project_dir/memory/project.md")
+    tl_label="this project"
+    for _d in ${own_dirs[@]+"${own_dirs[@]}"}; do [[ -f "$_d/project.md" ]] && tl_files+=("$_d/project.md"); done
+  elif _memory_scope_active; then
+    tl_label="scope: CLAUDE_MEMORY_SCOPE"
+    for _d in ${scope_dirs[@]+"${scope_dirs[@]}"}; do [[ -f "$_d/project.md" ]] && tl_files+=("$_d/project.md"); done
   else
     shopt -s nullglob
     tl_files=("$CLAUDE_HOME"/projects/*/memory/project.md)
     shopt -u nullglob
   fi
-  printf '## Timeline (%s)\n\n' "$([[ $here -eq 1 ]] && echo 'this project' || echo 'all projects')"
+  printf '## Timeline (%s)\n\n' "$tl_label"
   if [[ ${#tl_files[@]} -eq 0 ]]; then echo "(no project.md files)"; exit 0; fi
   read -r -a _tl_terms <<< "$query"
   _tl=$(
@@ -175,16 +211,29 @@ _show_hits() {  # stdin: "score<TAB>path" lines; $1 = max files
 total_hits=0
 
 # --- Section 1: account memory ----------------------------------------------
-_resolve_project
+_project_dirs
 mem_scope_label="all projects"
 mem_paths=()
-# shellcheck disable=SC2154  # project_dir set by sourced _resolve_project
+restricted=0          # 1 = the search is limited to some directories -> no qmd
+_with_l0=1
+[[ -n "${CLAUDE_MEMORY_IDENTITY:-}" ]] && _with_l0=0
 if [[ $here -eq 1 ]]; then
   mem_scope_label="this project"
-  [[ -d "$project_dir/memory" ]] && mem_paths+=("$project_dir/memory")
+  # shellcheck disable=SC2206  # the +"…" form is the quoted expansion, safe for an empty array
+  mem_paths=(${own_dirs[@]+"${own_dirs[@]}"})
+  restricted=1
+elif _memory_scope_active; then
+  _extra=$(( ${#scope_dirs[@]} - ${#own_dirs[@]} ))
+  mem_scope_label="scope: this project"
+  [[ $_extra -gt 0 ]] && mem_scope_label="scope: this project + ${_extra} more"
+  [[ $_with_l0 -eq 1 && -d "$CLAUDE_HOME/memory" ]] && mem_paths+=("$CLAUDE_HOME/memory")
+  # shellcheck disable=SC2206  # the +"…" form is the quoted expansion, safe for an empty array
+  mem_paths+=(${scope_dirs[@]+"${scope_dirs[@]}"})
+  restricted=1
 else
-  [[ -d "$CLAUDE_HOME/memory" ]]   && mem_paths+=("$CLAUDE_HOME/memory")
+  [[ $_with_l0 -eq 1 && -d "$CLAUDE_HOME/memory" ]] && mem_paths+=("$CLAUDE_HOME/memory")
   [[ -d "$CLAUDE_HOME/projects" ]] && mem_paths+=("$CLAUDE_HOME/projects")
+  if [[ $_with_l0 -eq 0 ]]; then restricted=1; mem_scope_label="all projects, identity left out"; fi
 fi
 
 _qmd_section() {
@@ -254,15 +303,15 @@ _rg_memory_section() {
 
 if [[ $with_memory -eq 0 ]]; then
   :
-elif [[ $have_qmd -eq 1 && $here -eq 0 ]]; then
+elif [[ $have_qmd -eq 1 && $restricted -eq 0 ]]; then
   printf '## Memory (%s)\n\n' "$mem_scope_label"
   _qmd_section || _rg_memory_section
 else
   printf '## Memory (%s)\n\n' "$mem_scope_label"
-  # --here goes through ripgrep on purpose: the scope is one small directory,
-  # and qmd has no path filter.
+  # --here and a limited session go through ripgrep on purpose: the scope is a
+  # few small directories, and qmd has no path filter.
   _rg_memory_section
-  [[ $have_qmd -eq 0 && $here -eq 0 && "$engine" != "rg" ]] && echo "_(qmd not installed — see INSTALL.md for ranked BM25 / hybrid search)_"
+  [[ $have_qmd -eq 0 && $restricted -eq 0 && "$engine" != "rg" ]] && echo "_(qmd not installed — see INSTALL.md for ranked BM25 / hybrid search)_"
 fi
 printf '\n'
 

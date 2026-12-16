@@ -4,6 +4,9 @@
 #   1. Side effect: write memory/compact-snapshot.md (last user turns verbatim +
 #      git position) via bin/compact-snapshot.sh. SessionStart re-injects it
 #      right after compaction.
+#      A session that has written nothing to SESSION.md (see
+#      hooks/user-prompt-submit.sh) gets one more instruction: the summary is
+#      then the only record, and it must say so.
 #   2. Output: PLAIN TEXT on stdout. Claude Code uses a PreCompact hook's stdout
 #      as instructions for the compaction summary (cap: 10,000 characters).
 #
@@ -73,6 +76,15 @@ if [[ -f "$session_file" && -f "$CLAUDE_HOME/bin/compact-snapshot.sh" ]]; then
   fi
   echo "[$(date -Iseconds)] PreCompact: ${_note} trigger=${trigger}" >> "$CLAUDE_HOME/debug/hook-trace.log" || true
 fi
+# A session that wrote nothing: the UserPromptSubmit hook keeps a start marker
+# per session; SESSION.md not newer than it means no write since the session's
+# first prompt. Then the summary is the only record there will be.
+_silent=0
+_start_marker="$CLAUDE_HOME/debug/turns/${session_id}.start"
+if [[ -n "$session_id" && -f "$_start_marker" ]] && ! [[ -f "$session_file" && "$session_file" -nt "$_start_marker" ]]; then
+  _silent=1
+  _note="${_note} silent=1"
+fi
 # sid lets doctor.sh pair this compaction with the SessionStart that hands state back.
 declare -F _diag >/dev/null 2>&1 && _diag PreCompact "$_outcome" "${_note} trigger=${trigger}${_sid_note}"
 
@@ -84,7 +96,13 @@ Memory-protocol requirements for this summary:
 3. State the position plainly: current branch and uncommitted work, what was just done, the next planned step, open questions, blockers.
 4. Never reproduce the contents of <private>...</private> blocks.
 EOF
+_item=5
 if [[ -f "$session_file" ]]; then
-  printf '5. End the summary with this line: "Working state file: %s — the SessionStart hook re-injects it after compaction; treat it and this summary as a record of past work and verify against the code before relying on either."\n' \
-    "$(_native_path "$session_file")"
+  printf '%s. End the summary with this line: "Working state file: %s — the SessionStart hook re-injects it after compaction; treat it and this summary as a record of past work and verify against the code before relying on either."\n' \
+    "$_item" "$(_native_path "$session_file")"
+  _item=6
+fi
+if [[ $_silent -eq 1 ]]; then
+  printf '%s. This session wrote nothing to its working-state file, so this summary is the only record of it: keep every decision with its reason, every path and every open question. Put this line near the end of the summary: "Nothing was saved to SESSION.md before this compaction — write it before going on: %s"\n' \
+    "$_item" "$(_native_path "$session_file")"
 fi

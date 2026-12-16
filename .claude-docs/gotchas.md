@@ -261,6 +261,8 @@ confidence: verified
 
 **Lesson:** shellcheck is not installed on the dev machine, so this class only surfaces in CI — open a PR rather than pushing to `main`, and read the ubuntu job first: a failure there in seconds means lint, not tests.
 
+**Again in v6.25.0** — four more, in `bin/recall.sh`, `bin/rekey.sh`, `bin/user-lines.sh`: a variable set by a sourced function and read in several commands, with one directive above the first of them. shellcheck reports each variable once, at its first *uncovered* reference, so the report moves down the file as directives are added. For a script that reads a library's outputs in more than one place, name them before the call (`project_file=""`) instead: an assignment in the file settles SC2154 for every later reference. The log of a finished job is readable while the rest of the run is still going: `gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs` (`gh run view --log-failed` waits for the whole run).
+
 ## A sourced helper that returns 1 killed the background refresh for months
 
 confidence: verified
@@ -373,3 +375,37 @@ src: bin/compact-snapshot.sh#_head, hooks/session-start.sh#_utf8_clean
 **Second trap — the validator is locale-dependent.** `python3 -c 'json.load(sys.stdin)'` rejects invalid UTF-8 under `en_US.UTF-8` but accepts it under `C` / `C.UTF-8` / `POSIX` (UTF-8 mode reads stdin with `surrogateescape`); `node` and `jq` always accept it. So the failure showed only where the hook ran with a full UTF-8 locale and python3 won the parser chain — and a test relying on the validator to reject it passed locally and failed in CI (ubuntu and windows, in opposite ways). Clean the bytes instead; in tests decode strictly: `sys.stdin.buffer.read().decode("utf-8")`.
 
 **Lesson:** never truncate user text with `cut -c` / `head -c` when the result goes into JSON. Truncate in the tool that produced it (git formats), or in an interpreter that counts characters. To check a file: `iconv -f UTF-8 -t UTF-8 file >/dev/null`. (Paths under `~/.claude/projects/` start with `-` — prefix them with `./` or tools read them as options.)
+
+## A hook that must refuse cannot be `async`, and must not exit non-zero to do it
+
+confidence: verified
+src: hooks/pre-tool-use.sh @ 13bd2fa
+
+The PreToolUse guard refuses with `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"…"}}` on stdout and **exit 0**. Exit 2 also blocks, but shows stderr instead of the reason; any other non-zero exit does not block at all — the call goes through. So the ERR trap of this hook exits 0 with nothing on stdout (allow), on purpose: a guard that stops work when it breaks gets switched off. An `async` hook is started and not waited for, so it cannot refuse — `settings.snippet.json` registers PostToolUse as async and PreToolUse without it; `tests/install.bats` checks that.
+
+## A second journal line for the same compaction is counted as a second compaction
+
+confidence: verified
+src: bin/doctor.sh @ 13bd2fa
+
+`doctor.sh` pairs every `PreCompact` line of `hook-diag.jsonl` that carries `sid=` with the hand-back that followed. A separate `_diag PreCompact degraded "silent-session sid=…"` line would have doubled the count. Extra facts about one compaction go into the note of the one line (`silent=1`).
+
+## "Did the model write SESSION.md?" is an mtime question, and the hooks write the file too
+
+confidence: verified
+src: hooks/post-tool-use.sh#capture @ 13bd2fa
+
+UserPromptSubmit decides a session is silent when SESSION.md is not newer than `debug/turns/<sid>.start`. PostToolUse appends `[auto]` lines to the same file, which would make every session with one commit look diligent. After its append it re-touches the start marker — but only when the session was silent *before* the append; doing it unconditionally would turn a session that had written into a silent one.
+
+## A heredoc that contains its own terminator ends early
+
+confidence: verified
+
+Writing a bats file through `cat > file <<'EOF'` when the tests themselves use `<<EOF … EOF` cut the file at the first inner `EOF`; the rest of the text was then run as shell commands. Use a terminator the content cannot contain, or write the file with an editor tool.
+
+## A library function that reads a variable set by another call
+
+confidence: verified
+src: bin/lib/slug.sh#_resolve_project_file @ 13bd2fa
+
+`_resolve_project_file` built the path-keyed location from `$project_dir`, which only `_resolve_project` sets. A caller that had resolved the project in a subshell (`x=$(…)`) got `/memory/project.md` and the wrong answer, silently. The function now resolves the project itself when `project_dir` is empty. A sourced function either takes what it needs as arguments or checks that it is there.

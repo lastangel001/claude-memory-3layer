@@ -97,6 +97,15 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] Observed one live manual compaction end to end — snapshot, summary instructions honoured, `source=compact` re-injection after the summary (v6.23.2, docs)
 - [x] Hand-back after an *idle* compaction — the snapshot names its session; SessionStart hands the record back on that session's next `resume`, once per compaction; `doctor.sh` counts how every compaction ended (v6.24.0)
 - [x] Fixed: the snapshot's HEAD subject was cut by bytes (`cut -c`) — a Cyrillic subject broke the hand-back JSON; an invalid snapshot no longer drops SESSION.md (v6.24.2)
+- [x] A bounded start: SessionStart inlines the `## Brief` of `project.md` (3,000-char cap) and the last Timeline lines instead of having the whole file read; `vault-doctor.sh` flags a Brief over the cap and a large file without one (v6.25.0)
+- [x] Record stamp `rev: <sha>[+] branch: <name> session: <id>` handed over by SessionStart, put on auto-captured lines by PostToolUse, asked for on every `# Decisions` line (v6.25.0)
+- [x] `[user YYYY-MM-DD]` lines: a sidecar records them; SessionStart, `vault-doctor.sh` and `bin/user-lines.sh` report one that is gone or reworded (v6.25.0)
+- [x] A session that has written nothing to SESSION.md is told so once, on its third request (UserPromptSubmit hook), and PreCompact tells its summary that it is the only record (v6.25.0)
+- [x] `CLAUDE_MEMORY_SCOPE` / `CLAUDE_MEMORY_IDENTITY`: a session limited to some projects, or run without the profile — `recall.sh`, `mcp-recall.mjs`, SessionStart (v6.25.0)
+- [x] Task folder in the repository: `.claude-memory` names it, SessionStart resolves it from the branch name; plan and decisions there, working state in SESSION.md (v6.25.0)
+- [x] `project.md` keyed by the git remote — one file for every clone, worktree and subdirectory; `bin/rekey.sh` moves existing notes and carries them over a remote change (v6.25.0)
+- [x] Secret scanner (`bin/secret-scan.sh`) and a PreToolUse write guard for memory files — Write, Edit, MultiEdit, Bash and PowerShell; fails closed without a JSON parser (v6.25.0)
+- [x] Protocol rule: prose that reaches a file through a shell command goes on stdin from a quoted heredoc (v6.25.0)
 
 ---
 
@@ -134,6 +143,10 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 
 **Blocked on:** deciding what counts as "current" needs a model. The script can do the backup, the split and the coverage check; the model chooses which lines stay.
 
+#### L/S — shellcheck in the local loop
+
+shellcheck is CI-only, so a lint warning costs a push and a red run: twice now it was `SC2154` on a variable set by a sourced library, and each time the tests never ran on that job. `.githooks/pre-commit` could run it when it is on PATH and say plainly when it is not, and INSTALL.md could name the one-line install per platform. Blocked on nothing but a decision whether a dev dependency is worth documenting for a repo whose users need none.
+
 #### L/S — `cut -c` left in display paths; recall test assumes `rg` outside `/usr/bin`
 
 **What:** `bin/memstat.sh` (`cut -c1-58`) and `bin/recall.sh` (`cut -c1-240`) still truncate by bytes; `tests/recall.bats` "works when ripgrep is absent" fails on a machine where `rg` lives in `/usr/bin` (taking that directory off PATH removes `bash` too).
@@ -141,6 +154,10 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 **How:** truncate with `awk` under a UTF-8 locale or in the interpreter that already reads the text; in the test, shadow `rg` with a PATH-first stub that exits 127 instead of removing its directory.
 
 ### Parked — sound idea, not worth its cost today
+
+#### L/L — One journal per task instead of one SESSION.md
+
+v8 replaces `SESSION.md` with an append-only journal per task, written only through a client, plus a list of closed tasks with a one-line result and a `checkpoint` record for a task too long to close. It solves real problems: parallel tasks overwriting one `# State`, finished work piling up in the file, an agent that sees no trace of a closed task and says nothing was done. The cost is a new L2 format, a client that owns it and a migration for every project. Most of the gain comes cheaper from three entries above (the task folder in the repository, the bounded start, the *Oversized SESSION.md* prune) plus the `## Timeline` that already lists closed tasks. Revisit if, with those in place, sessions still lose parallel work.
 
 #### L/M — Ship as a Claude Code plugin
 
@@ -150,9 +167,17 @@ A plugin can carry hooks (`hooks/hooks.json`, `${CLAUDE_PLUGIN_ROOT}`), namespac
 
 On a machine with jq but neither python3 nor node, an upgrade keeps an old PostToolUse matcher and cannot add our hook to an event another tool already occupies. Rare configuration; the in-script gates keep the old matcher cheap. Port the dedup + sync logic to jq if a real report comes in.
 
-#### L/S — `project.md` keyed by repo root for subdirectory sessions
+#### L/S — The write guard sees the command, not what the command does
 
-v6.21.0 shares `project.md` across linked worktrees. A session started in a *subdirectory* of a repo still gets its own project directory, because Claude Code keys transcripts by cwd and `SESSION.md` should stay with them. Resolving only `project.md` to the repo root is possible, but splits the two files across directories for little gain — most sessions start at the root.
+The PreToolUse guard reads the text of a Bash / PowerShell command and the content of a `Write` / `Edit`. A value that only exists at run time — read from an environment variable, a file or another command's output and redirected into a memory file — never appears in that text, so it passes. So does a write made by a tool the matcher does not list (a notebook edit, a file tool of an MCP server). Closing the first needs a check *after* the write (PostToolUse scanning the changed memory file and saying so); closing the second needs the matcher widened per tool. `vault-doctor.sh` already catches both after the fact. Worth doing if a real leak shows up in a doctor run.
+
+#### L/S — Move path-keyed notes to the remote key without being asked
+
+v6.25.0 keys *new* `project.md` files by the git remote and leaves existing path-keyed ones where they are until `rekey.sh --move`. Moving them on upgrade would make every machine converge at once, but it moves the user's memory without being asked, and when two clones of one repository each hold notes it has to merge them — which is a judgement, not a rename. `vault-doctor.sh` points at the command instead.
+
+#### L/S — `project.md` keyed by repo root when the repository has no remote
+
+Since v6.25.0 a repository **with** a remote has one `project.md` wherever the session starts; what follows is left only for a repository without one. v6.21.0 shares `project.md` across linked worktrees. A session started in a *subdirectory* of a repo still gets its own project directory, because Claude Code keys transcripts by cwd and `SESSION.md` should stay with them. Resolving only `project.md` to the repo root is possible, but splits the two files across directories for little gain — most sessions start at the root.
 
 #### M/L — An LLM-answered eval
 
@@ -167,6 +192,14 @@ The motivation was that qmd's setup friction left many installs without any sear
 #### Remote sync for IDENTITY.md / project.md
 
 Out of scope for a tool whose promise is "plain files you own". Syncing account memory is a private git repository in `~/.claude/memory` (or any file-sync tool); encrypting and scheduling it is a separate product with its own failure modes.
+
+#### Knowledge about code kept out of the repository (v8's `CORE.md`)
+
+v8 moves what an agent learns about a project into personal memory and stops writing `CLAUDE.md` and `.claude-docs/`, because notes in a repository lag behind the code. Here the lag is answered differently: a fact cites the code it describes, `vault-doctor.sh` checks the citation, and the doc changes in the same commit as the code. Knowledge in personal memory is invisible to a teammate, a reviewer, CI and an agent on a fresh clone, which is the test this protocol starts from. v8's own hub contract lists shared knowledge as unsolved: with a namespace per member each agent learns the same pitfall on its own.
+
+#### A team memory hub with a namespace per member
+
+A shared git repository where every member's whole memory sits under their login. It gives a lead a view of what is open, at the price of publishing personal working notes with their history, no access narrower than the hub, and a search that is either an outside service or plain text over a clone. The shared part of a task already has a place the team reads and reviews (the repository, see *Point L2 at the task's folder* above), and who is working on what is the tracker's job. The earlier *Remote sync* rejection covers the one-person case.
 
 #### Link-graph rerank for `/recall`
 
@@ -183,6 +216,10 @@ Requires a server, a database and a model call on every write, and promotes with
 ### Where things stand (2026-11)
 
 All H and M items are shipped (v6.16.0–v6.24.0). The compaction path has been observed working end to end for manual and in-use sessions (v6.23.2), and idle sessions are handed their state on resume (v6.24.0). The backlog above holds two *open* items that need a human or more platforms, two *open* ones from the 2026-12-01 housekeeping pass that are ready to build, four *parked* ones, and four *rejected* with reasons. New ideas go under **Open** with what blocks them — or straight to a release.
+
+### 2026-12 addition
+
+A comparison with [xchg-app/memory-3layer](https://github.com/xchg-app/memory-3layer) v8.0.5 (task journals, `CORE.md`, memory hubs; read at `923aa8e`, not run — that line and this one grew from the same v6.2.3) added nine *open* entries, one *parked* (a journal per task) and two *rejected* (knowledge kept out of the repository, a team memory hub). All nine shipped in v6.25.0 and are listed under *Already shipped*. Building them left three *parked* notes: what the write guard cannot see, why existing notes are not re-keyed on upgrade, and the subdirectory case that remains for a repository without a remote.
 
 ### Legend
 

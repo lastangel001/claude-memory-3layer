@@ -30,7 +30,7 @@ Codebase facts go with the codebase. Personal preferences and per-task scratch s
 | **L0 Identity** | `~/.claude/memory/IDENTITY.md` | no | permanent (≤25 lines) |
 | **L1a Repo entry** | `<repo>/CLAUDE.md` | **yes** | per-project; thin, auto-loaded |
 | **L1b Repo docs** | `<repo>/.claude-docs/*.md` | **yes** | per-project; thick, lazy-loaded |
-| **L1 fallback** | `~/.claude/projects/<slug>/memory/project.md` | no | for repos where in-repo isn't appropriate |
+| **L1 fallback** | `~/.claude/projects/<key>/memory/project.md` | no | for repos where in-repo isn't appropriate; keyed by the git remote when there is one, so every clone, worktree and subdirectory shares it |
 | **L2 Session** | `~/.claude/projects/<slug>/memory/SESSION.md` | no | per-task; dies when task ends |
 
 `<repo>/CLAUDE.md` is loaded into every session by Claude Code automatically — keep it **thin**. Bulky knowledge lives in `<repo>/.claude-docs/*.md` and is read on demand via the doc index in `CLAUDE.md`.
@@ -129,7 +129,7 @@ What makes this work is the continuous-update rule: `SESSION.md` is written as t
 
 ### `/recall <query>` — memory search that works with or without qmd
 
-One call searches account memory (identity, every project's SESSION.md / project.md, exported transcripts) **and** the current repo's own `.claude-docs/`, `CLAUDE.md`, `AGENTS.md` — the place gotchas actually live. With [qmd](https://github.com/tobi/qmd) (Tobi Lütke) installed, memory goes through BM25 (`--hybrid` adds GGUF embeddings + rerank); without it, through ripgrep/grep with a simple ranking (files matching more query words first, curated memory before transcripts). `--here` limits memory to the current project. A stale index is refreshed inline; a query with no hits anywhere is appended to `~/.claude/logs/recall-misses.log`. `--timeline [words]` switches from relevance to recency: the dated `## Timeline` lines of every `project.md`, newest first — "what was I doing on X last week?" without any index. Backed by `bin/recall.sh`.
+One call searches account memory (identity, every project's SESSION.md / project.md, exported transcripts) **and** the current repo's own `.claude-docs/`, `CLAUDE.md`, `AGENTS.md` — the place gotchas actually live. With [qmd](https://github.com/tobi/qmd) (Tobi Lütke) installed, memory goes through BM25 (`--hybrid` adds GGUF embeddings + rerank); without it, through ripgrep/grep with a simple ranking (files matching more query words first, curated memory before transcripts). `--here` limits memory to the current project; `CLAUDE_MEMORY_SCOPE` does the same for a whole session (`self`, or a list of projects to add), and `CLAUDE_MEMORY_IDENTITY=off` leaves the identity file out — for a reviewer or tester agent that should see one project's memory and nothing else. The scope keeps memory out of a context; it is not an access control. A stale index is refreshed inline; a query with no hits anywhere is appended to `~/.claude/logs/recall-misses.log`. `--timeline [words]` switches from relevance to recency: the dated `## Timeline` lines of every `project.md`, newest first — "what was I doing on X last week?" without any index. Backed by `bin/recall.sh`.
 
 ```
 /recall MongoDB legacy driver
@@ -183,7 +183,7 @@ Shows running qmd/ctags processes (PID, RAM, runtime), index progress (vectors e
 
 ### MCP: `search_memory` / `get_identity` — memory for subagents
 
-Slash commands are unreachable from subagents, task runners and `claude -p` headless mode. `bin/mcp-recall.mjs` (zero dependencies, stdio, no daemon) exposes the same BM25 search and the L0 identity as MCP tools callable inside any agentic loop: Since v6.23.0 `search_memory` no longer needs qmd: without it the server scans the memory files itself (same ranking idea as `recall.sh`), and in both cases it also searches the current repo's `.claude-docs` / `CLAUDE.md`. A subagent that can run Bash can simply call `bash ~/.claude/bin/recall.sh` — the opt-in `memory-researcher` agent template (`templates/agents/`) does exactly that and returns a digest instead of file dumps.
+Slash commands are unreachable from subagents, task runners and `claude -p` headless mode. `bin/mcp-recall.mjs` (zero dependencies, stdio, no daemon) exposes the same BM25 search and the L0 identity as MCP tools callable inside any agentic loop: Since v6.23.0 `search_memory` no longer needs qmd: without it the server scans the memory files itself (same ranking idea as `recall.sh`), and in both cases it also searches the current repo's `.claude-docs` / `CLAUDE.md`. Both tools honour `CLAUDE_MEMORY_SCOPE` and `CLAUDE_MEMORY_IDENTITY` the way `/recall` does (a limited session never goes through qmd, whose index covers every project). A subagent that can run Bash can simply call `bash ~/.claude/bin/recall.sh` — the opt-in `memory-researcher` agent template (`templates/agents/`) does exactly that and returns a digest instead of file dumps.
 
 ```bash
 claude mcp add --scope user memory-recall -- node ~/.claude/bin/mcp-recall.mjs
@@ -193,6 +193,10 @@ claude mcp add --scope user memory-recall -- node ~/.claude/bin/mcp-recall.mjs
 
 - **`bin/doctor.sh`** — checks the *install*: hook files + syntax, `settings.json` validity, duplicate/registered hooks, CRLF contamination, a dynamic self-test that runs the installed hooks in a throwaway home, optional tools, and the active JSON parser.
 - **`bin/vault-doctor.sh`** — checks the *content*: IDENTITY.md over its 25-line cap, oversize/stale SESSION.md files, transcript retention, and (inside a repo) `.claude-docs/` missing frontmatter, orphaned docs, broken links. `--fix` wipes stale sessions to a clean template. `--stale-days N` tunes the threshold. Also checks **citations**: a fact may carry `src: path#symbol @ <sha>`, and the doctor warns when the file or symbol is gone or the file changed in 5+ commits since — staleness measured in commits, not days; a flag means re-verify, never delete. And an **L1a diet** check: a `CLAUDE.md` over 200 lines, or one repeating long lines of the README, is flagged — it loads into every session.
+  Since v6.25.0 it also checks `project.md` files (a Brief over its 3,000-character cap, a file over 8 KB with no Brief, notes still keyed by path in a repository that has a remote), the lines the user asked to keep, and secrets in memory files.
+- **`bin/user-lines.sh`** — a line saved on the user's request ends in `[user YYYY-MM-DD]`. The script records every such line of `IDENTITY.md` and each `project.md` in a sidecar next to the file and reports one that has disappeared or been reworded, until it is put back or `--accept <file>` takes the change. SessionStart runs the same check.
+- **`bin/secret-scan.sh --memory | <file|dir>... | -`** — looks for key-shaped values (provider keys, tokens, private-key blocks, JWTs, credentials in URLs, long assigned values) and prints `file:line: kind`, never the value. A reviewed false positive is silenced by ending the line with `secret-scan:allow`.
+- **`bin/rekey.sh`** — shows where this repository's `project.md` lives (by remote, by path) and which one is in use; `--move` puts path-keyed notes under the remote key; `--from <old url>` carries them over after the remote changed and records an alias. Nothing is moved on upgrade without it.
 - **`bin/gen-index.sh`** — regenerates `.claude-docs/index.md` from each doc's `description:` frontmatter, preserving a hand-written MANUAL block. `--check` fails when the index is out of date (wire it into your project's CI).
 - **`bin/uninstall.sh`** — removes everything cleanly, strips only our hooks from `settings.json` (foreign hooks kept), and never touches `IDENTITY.md` or `projects/`. `--dry-run` to preview, `--yes` to skip the prompt. See INSTALL.md → Uninstall.
 
@@ -208,15 +212,26 @@ claude mcp add --scope user memory-recall -- node ~/.claude/bin/mcp-recall.mjs
   - *Transcript export* — exports Claude Code's own session transcripts (`.jsonl`) to searchable markdown under `memory/raw/transcripts/` (incremental, `<private>`-stripped, 30-day rolling window, opt-out via `~/.claude/.transcript-export-disabled`) — so `/recall` can quote past conversations even when nothing was written to SESSION.md
   - Also kicks background `transcript-export.sh` + `qmd update`, debounced 6h (atomic marker — parallel sessions don't double-fire). The block runs with all three standard streams detached and writes `~/.claude/.qmd-last-refresh-done` when it finishes; `doctor.sh` and `/memstat` flag a kick-off that never completed
   - *Git worktrees* — in a linked worktree `project.md` is the **main checkout's** file (project knowledge belongs to the repository); `SESSION.md` stays per worktree (it is per-task state)
+  - *Remote-keyed `project.md`* — when the repository has a remote, new notes live under `projects/git-<host>--<owner>--<repo>/memory/`: one file for a second clone, a moved folder and a session started in a subdirectory. Notes that already exist under the path key stay in use until `bin/rekey.sh --move`; `CLAUDE_MEMORY_REMOTE_KEY=0` turns the feature off
+  - *Bounded start load* — `project.md` is no longer read whole. The hook inlines its `## Brief` section (up to 3,000 characters) and the last five `## Timeline` lines in a `<memory-record kind="project-brief">` frame; the rest is read on demand or found by `/recall`. A Brief over the cap is not inlined and the agent is told to trim it; a file over 8 KB with no Brief gets a proposal to add one; a file with no Brief is read as before. After a compaction the brief is the first thing shed
+  - *Record stamp* — inside a repository the hook hands over `rev: <sha>[+] branch: <name> session: <id>`. Decisions in SESSION.md end with it and `src:` citations take its rev, so a recorded fact can be checked against a revision
+  - *Task folder* — a repository may declare where a task's shared files live: a `.claude-memory` file at its root with `task_dir: docs/tasks/<KEY>` (and optionally `task_key:`, a pattern for the branch name). The hook then names the folder for the current branch. Plan, acceptance criteria and decisions go there, where a reviewer and the agents of neighbouring roles read them; SESSION.md keeps progress and the next step. Repositories without the file see no change
+  - *Scope and profile* — announces `CLAUDE_MEMORY_SCOPE` and `CLAUDE_MEMORY_IDENTITY` (off, or the path of another profile) so the agent does not read what the session was started without
+  - *Marked lines* — reports a `[user YYYY-MM-DD]` line of `IDENTITY.md` or `project.md` that has disappeared or been reworded
 - **PreCompact** — does two things that need no model. (1) Writes `memory/compact-snapshot.md` via `bin/compact-snapshot.sh`: last 5 user turns verbatim (`<private>` stripped; skipped entirely for a `.claude-private` project) + branch / HEAD / uncommitted count. Only for projects that already keep a `SESSION.md`. (2) Prints plain-text instructions for the compaction summary — keep recent user messages, identifiers, decisions with rationale and the next step verbatim. It does **not** ask the model to flush: compaction starts as soon as the hook returns, and Claude Code discards a PreCompact hook's `systemMessage` (which is all this hook emitted before v6.20.0).
   - *After compaction* SessionStart fires with `source: compact` and inlines `SESSION.md` (up to 5,000 chars) and the snapshot (up to 2,200) in a `<memory-record>` frame. The hook context is capped at 10,000 characters, so the hook sheds in order — snapshot first, then SESSION.md — and falls back to "read these two files now" rather than let Claude Code cut the tail to a preview. Invalid UTF-8 in either file is dropped byte by byte (`iconv -c`) before inlining; a snapshot that still breaks the JSON envelope is left out and SESSION.md is inlined alone. `transcript-export.sh` strips the frame so injected state is never indexed as conversation.
   - *After an idle compaction* (no `source: compact` event) the same record is handed back on the session's next `source: resume` — only when `compact-snapshot.md` names this session (`session:` in its frontmatter) and `memory/.compact-handed-back` does not already hold this session + snapshot time. A snapshot left by another session of the same project is never inlined. Both hooks journal a short session id (`sid=`), which is what lets `doctor.sh` pair a compaction with its hand-back.
+  - *A session that saved nothing* — when the session has written nothing to SESSION.md, the summary instructions say so: the summary is then the only record, and it must carry a line telling the resumed session to write SESSION.md first. The journal marks such a compaction `silent=1`.
+- **UserPromptSubmit** — counts the requests of a session and, on the third one (`CLAUDE_MEMORY_NUDGE_TURNS`, `0` turns it off), checks whether SESSION.md has been written since the session began. If not, it says so once. A Stop hook can only block; this one adds a line of context and lets the work go on. Pure bash, no interpreter. A line auto-captured by PostToolUse does not count as a write.
+- **PreToolUse** — refuses a `Write` / `Edit` / `MultiEdit`, or a Bash / PowerShell command, that would put a secret into a memory file (`SESSION.md`, `project.md`, `IDENTITY.md`, `CLAUDE.md`, `.claude-docs/*.md`). The refusal names the kind of secret, never the value, and tells the agent to write the name of the environment variable instead. `<private>` spans are allowed in SESSION.md (SessionStart strips them); an Edit is judged by what it adds, so removing a secret is never blocked; `secret-scan:allow` on a line silences a false positive; `CLAUDE_MEMORY_GUARD=off` disables the guard. Two pure-bash gates exit before any scan for calls that do not touch memory files. Its own errors let the call through — a guard that breaks work gets switched off.
 - **PostToolUse** — selectively auto-captures three high-signal tool events to `SESSION.md`:
   - a **new** git commit made via Bash or PowerShell → appends `<sha> <subject>`, read from `git log -1` (a command that merely mentions `git commit` captures nothing; one commit is captured once)
   - `Write` / `Edit` / `MultiEdit` of `**/CLAUDE.md` → notes L1a in-repo entry update
   - `Write` / `Edit` / `MultiEdit` of `**/.claude-docs/*.md` → notes L1b doc update (Windows backslash paths included; repeated edits of one doc = one line)
 
   Registered with matcher `Bash|PowerShell|Write|Edit|MultiEdit` and `async: true`; inside the script two pure-bash gates exit before any interpreter starts, so the hook adds no JSON-parsing cost to ordinary tool calls. Upgrading installs get the new matcher from `install.sh` automatically.
+
+  Each captured line ends with the record stamp (`[rev: … branch: … session: …]`).
 
   Everything else is silently ignored — explicit-promotion philosophy preserved for all other events. JSON parsed via `python3 → node → jq → grep` fallback chain; run `bin/doctor.sh` to see which parser is active on your system.
 - **Outcome journal** — every hook run that matters writes one line to `~/.claude/debug/hook-diag.jsonl` (`ok` / `degraded` / `failed` + a short note). Hooks fail open by design; this is how a feature that silently falls back on every run becomes visible. `bin/doctor.sh` prints a 7-day summary.
@@ -231,7 +246,7 @@ Beyond hook-driven capture, the protocol instructs Claude to write to SESSION.md
 | "Looks right but breaks" / "looks wrong but intentional" | `.claude-docs/gotchas.md` |
 | File has non-obvious role or cross-file dependency | `SESSION.md # File map` |
 
-All three hooks run in `set -euo pipefail` strict mode. Any unguarded failure is logged to `~/.claude/debug/hook-trace.log` with `rc` + line number, and a fallback message is emitted — hooks never block session start or tool execution.
+All five hooks run in `set -euo pipefail` strict mode. Any unguarded failure is logged to `~/.claude/debug/hook-trace.log` with `rc` + line number, and a fallback message is emitted — hooks never block session start or tool execution.
 
 ### SESSION.md compression
 
@@ -257,8 +272,11 @@ OAuth token was <private>sk-ant-abc123</private> — stored in env ANTHROPIC_API
 
 The SessionStart hook strips all `<private>` blocks from `SESSION.md` in-place before the content reaches model context. PreCompact instructs the model to strip tags before writing. Defense-in-depth: even if tagged content slips through, it is removed at the next session boundary. **Never write raw secrets to memory files** — write the env-var name or path instead.
 
+Since v6.25.0 that rule is enforced, not only stated: the PreToolUse guard stops a write that carries a key-shaped value into a memory file, and `vault-doctor.sh` scans what is already there.
+
 ## What's deliberately NOT in it
 
+- ✗ **A journal of every tool call per task.** The record of a task that other people read — plan, acceptance criteria, decisions — belongs in the repository, on the task's branch, where it is reviewed and versioned; memory only points at it (the task folder above). Working state stays in SESSION.md and dies with the task.
 - ✗ **Blind auto-capture** of arbitrary tool output — that's the failure mode `AgentMemory` documents in their open issues (silent data loss, runaway logs). The PostToolUse hook captures exactly 3 patterns (git commit, CLAUDE.md write, .claude-docs write); everything else requires explicit "remember".
 - ✗ **MCP server with 50+ tools** — context-window tax in every request, whether you use those tools or not. (The optional bundled `mcp-recall` exposes exactly two: `search_memory`, `get_identity`.)
 - ✗ **Persistent code-graph daemon** with per-project SQLite — `/codemap` is on-demand instead. Re-scan in ~1s for medium repos.
@@ -317,7 +335,9 @@ templates/project.md.fallback.template — L1-fallback template (account-local)
 templates/agents/memory-researcher.md — opt-in subagent: multi-query memory research, returns a path:line digest
 hooks/session-start.sh          — project-dir resolution + absolute memory paths + staleness + CWD mismatch + cwd auto-inject + privacy redaction + .claude-private exclusions + compression flag + qmd auto-refresh
 hooks/pre-compact.sh            — compaction checkpoint (compact-snapshot.md) + plain-text instructions for the summary
-hooks/post-tool-use.sh          — selective auto-capture: new git commits, CLAUDE.md / .claude-docs edits
+hooks/post-tool-use.sh          — selective auto-capture: new git commits, CLAUDE.md / .claude-docs edits; lines carry the record stamp
+hooks/user-prompt-submit.sh     — one reminder on the third request of a session that has written nothing to SESSION.md
+hooks/pre-tool-use.sh           — write guard: refuses to put a secret into a memory file
 commands/recall.md              — /recall slash command (runs bin/recall.sh)
 commands/codemap.md             — /codemap slash command (symbol map)
 commands/memstat.md             — /memstat slash command (memory subsystem status, --refresh)
@@ -339,13 +359,19 @@ bin/compact-snapshot.sh         — last user turns verbatim + git position → 
 bin/recall.sh                   — memory search: qmd or ripgrep/grep fallback + current repo docs; --timeline; misses log (backs /recall)
 bin/memory-eval.sh              — closed-book retrieval check: canned questions vs what /recall returns from repo docs (backs /memory-eval)
 bin/transcript-export.sh        — export Claude Code .jsonl transcripts → searchable markdown (SessionStart)
-bin/lib/slug.sh                 — project-directory resolver: transcript_path → formula → legacy dir (sourced by hooks, doctor, /session-end)
-bin/lib/diag.sh                 — hook outcome journal writer (debug/hook-diag.jsonl; sourced by all three hooks)
+bin/user-lines.sh               — check the lines the user asked to keep ([user YYYY-MM-DD]); --accept
+bin/secret-scan.sh              — scan memory files for secrets: file:line: kind, never the value
+bin/rekey.sh                    — show / move project.md between the path key and the remote key; --from after a remote change
+bin/lib/slug.sh                 — project-directory resolver: transcript_path → formula → legacy dir; remote key, record stamp, Brief reader, session scope (sourced by hooks, doctor, recall, /session-end)
+bin/lib/diag.sh                 — hook outcome journal writer (debug/hook-diag.jsonl; sourced by all five hooks)
+bin/lib/user-lines.sh           — marked-line check with a sidecar record (sourced by session-start, user-lines.sh)
+bin/lib/repo-config.sh          — reads <repo>/.claude-memory: task folder for the current branch (sourced by session-start)
+bin/lib/secret-patterns.sh      — secret patterns and the stream scanner (sourced by pre-tool-use, secret-scan.sh)
 bin/lib/paths.sh                — shared PATH augmentation for Node/npm tooling (sourced by session-start, memstat, recall)
 bin/lib/validate-json.sh        — shared JSON validator (python3 → node → jq; sourced by install/doctor/merge/hook)
 migrate.sh                      — mechanical HTML-comment → YAML frontmatter migration (pre-AI step)
-settings.snippet.json           — hooks block for ~/.claude/settings.json (SessionStart + PreCompact + PostToolUse)
-tests/                          — bats-core test suite (222 cases: hooks, memory eval, compaction path, recall, slug resolver, install/settings migration, doctor, migrate, codemap, gen-index, vault-doctor)
+settings.snippet.json           — hooks block for ~/.claude/settings.json (SessionStart + PreCompact + PostToolUse + UserPromptSubmit + PreToolUse)
+tests/                          — bats-core test suite (324 cases: hooks, write guard, secret scan, marked lines, remote key, memory eval, compaction path, recall and scope, slug resolver, install/settings migration, doctor, migrate, codemap, gen-index, vault-doctor, protocol budget)
 .githooks/pre-commit            — opt-in dev hook: runs bats + nudges on missing CHANGELOG (git config core.hooksPath .githooks)
 .github/workflows/ci.yml        — CI: bash -n + shellcheck + bats + index --check on ubuntu + windows (Git Bash)
 IDEAS.md                        — prioritised backlog of future enhancements

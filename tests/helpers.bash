@@ -39,3 +39,12 @@ iso_ago() {
   date -u -d "@$(( $(date +%s) - secs ))" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null \
     || date -u -r "$(( $(date +%s) - secs ))" '+%Y-%m-%dT%H:%M:%SZ'
 }
+
+# Secret-shaped sample values for the scanner / guard tests. Each is assembled
+# at run time from pieces, so the repository never holds a key-shaped string
+# (and no push-protection scanner trips over the test suite).
+fake_token()     { printf 'gh%s_%s' p 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'; }
+fake_api_key()   { printf 'sk-%s-%s' ant 'api03-AbCdEfGhIjKlMnOpQrStUvWxYz012345'; }
+fake_aws_key()   { printf 'AK%s%s' IA 'ABCDEFGHIJKLMNOP'; }
+fake_jwt()       { printf 'ey%s.ey%s.%s' 'JhbGciOiJIUzI1NiJ9' 'JzdWIiOiIxMjM0NTY3ODkwIn0' 'SflKxwRJSMeKKF2QT4fwpMeJf36P'; }
+fake_key_block() { printf -- '-----BEGIN %s KEY-----' 'RSA PRIVATE'; }

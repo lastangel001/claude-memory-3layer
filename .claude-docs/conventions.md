@@ -19,6 +19,7 @@ This file is **code style** for the Bash + Markdown sources.
   (`/c/...`) as string args to Windows-native `node`/`python` — pipe via stdin or
   `cygpath -w`. See [gotchas.md](gotchas.md).
 - Degrade gracefully when an optional external (`tree`, `ctags`, `rg`, `qmd`, `node`) is missing — detect, warn, fall back; never hard-fail the whole script.
+- Prose handed to a script or written to a file goes on stdin from a quoted heredoc (`<<'EOF'`), never inside `"..."` or `echo "..."`: double quotes run backticks and expand `$`, and the text is saved changed without an error. Scripts here that take prose read it from stdin (`bin/secret-scan.sh -`, `bin/user-lines.sh`), and the protocol asks the same of the agent.
 - Shared logic goes in `bin/lib/*.sh` and is `source`d (e.g. `slug.sh`), not duplicated.
 - `shellcheck`-clean is the bar (referenced in `bin/doctor.sh`, hooks); no CI enforces it yet — run it manually.
 

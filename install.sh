@@ -87,6 +87,8 @@ backup_and_install "$SRC/PROTOCOL.md"                  "$CLAUDE_HOME/CLAUDE.md"
 backup_and_install "$SRC/hooks/session-start.sh"       "$CLAUDE_HOME/hooks/session-start.sh"
 backup_and_install "$SRC/hooks/pre-compact.sh"         "$CLAUDE_HOME/hooks/pre-compact.sh"
 backup_and_install "$SRC/hooks/post-tool-use.sh"       "$CLAUDE_HOME/hooks/post-tool-use.sh"
+backup_and_install "$SRC/hooks/user-prompt-submit.sh"  "$CLAUDE_HOME/hooks/user-prompt-submit.sh"
+backup_and_install "$SRC/hooks/pre-tool-use.sh"        "$CLAUDE_HOME/hooks/pre-tool-use.sh"
 backup_and_install "$SRC/commands/recall.md"           "$CLAUDE_HOME/commands/recall.md"
 backup_and_install "$SRC/commands/codemap.md"          "$CLAUDE_HOME/commands/codemap.md"
 backup_and_install "$SRC/commands/memstat.md"          "$CLAUDE_HOME/commands/memstat.md"
@@ -108,10 +110,16 @@ backup_and_install "$SRC/bin/vault-doctor.sh"          "$CLAUDE_HOME/bin/vault-d
 backup_and_install "$SRC/bin/gen-index.sh"             "$CLAUDE_HOME/bin/gen-index.sh"
 backup_and_install "$SRC/bin/uninstall.sh"             "$CLAUDE_HOME/bin/uninstall.sh"
 backup_and_install "$SRC/bin/mcp-recall.mjs"           "$CLAUDE_HOME/bin/mcp-recall.mjs"
+backup_and_install "$SRC/bin/user-lines.sh"            "$CLAUDE_HOME/bin/user-lines.sh"
+backup_and_install "$SRC/bin/secret-scan.sh"           "$CLAUDE_HOME/bin/secret-scan.sh"
+backup_and_install "$SRC/bin/rekey.sh"                 "$CLAUDE_HOME/bin/rekey.sh"
 backup_and_install "$SRC/bin/lib/slug.sh"              "$CLAUDE_HOME/bin/lib/slug.sh"
 backup_and_install "$SRC/bin/lib/diag.sh"              "$CLAUDE_HOME/bin/lib/diag.sh"
 backup_and_install "$SRC/bin/lib/paths.sh"             "$CLAUDE_HOME/bin/lib/paths.sh"
 backup_and_install "$SRC/bin/lib/validate-json.sh"     "$CLAUDE_HOME/bin/lib/validate-json.sh"
+backup_and_install "$SRC/bin/lib/user-lines.sh"        "$CLAUDE_HOME/bin/lib/user-lines.sh"
+backup_and_install "$SRC/bin/lib/repo-config.sh"       "$CLAUDE_HOME/bin/lib/repo-config.sh"
+backup_and_install "$SRC/bin/lib/secret-patterns.sh"   "$CLAUDE_HOME/bin/lib/secret-patterns.sh"
 
 # Templates (referenced by CLAUDE.md protocol + /onboard-memory)
 if [[ $DRY_RUN -eq 0 ]]; then
@@ -177,11 +185,13 @@ else
   grep -q 'hooks/session-start.sh' "$CLAUDE_HOME/settings.json" 2>/dev/null || missing_hooks+=("SessionStart")
   grep -q 'hooks/pre-compact.sh'   "$CLAUDE_HOME/settings.json" 2>/dev/null || missing_hooks+=("PreCompact")
   grep -q 'hooks/post-tool-use.sh' "$CLAUDE_HOME/settings.json" 2>/dev/null || missing_hooks+=("PostToolUse")
+  grep -q 'hooks/user-prompt-submit.sh' "$CLAUDE_HOME/settings.json" 2>/dev/null || missing_hooks+=("UserPromptSubmit")
+  grep -q 'hooks/pre-tool-use.sh'  "$CLAUDE_HOME/settings.json" 2>/dev/null || missing_hooks+=("PreToolUse")
   if [[ ${#missing_hooks[@]} -gt 0 ]]; then
     say "  ⚠ $CLAUDE_HOME/settings.json missing: ${missing_hooks[*]}"
     say "    Auto-merging hooks..."
   fi
-  # Always run the merge, even when all three hooks are registered: it also
+  # Always run the merge, even when all five hooks are registered: it also
   # syncs OUR hook entries with the snippet (matcher / async changes between
   # versions). It is idempotent — rc 10 means "already up to date", and then
   # nothing is written and no backup is made.
@@ -287,7 +297,7 @@ if [[ $DRY_RUN -eq 0 ]]; then
   fi
 
   # 2. Hook syntax check
-  for h in session-start.sh pre-compact.sh post-tool-use.sh; do
+  for h in session-start.sh pre-compact.sh post-tool-use.sh user-prompt-submit.sh pre-tool-use.sh; do
     hf="$CLAUDE_HOME/hooks/$h"
     if [[ -f "$hf" ]]; then
       if bash -n "$hf" 2>/dev/null; then

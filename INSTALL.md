@@ -11,12 +11,15 @@ Three layers with different decay rates and **deliberate placement** — codebas
 | **L0 Identity** | `~/.claude/memory/IDENTITY.md` | no | who you are, hard preferences, env-wide creds (≤25 lines) |
 | **L1a Repo entry** | `<repo>/CLAUDE.md` | **yes** | thin entry point: commands, conventions, **doc index** |
 | **L1b Repo docs** | `<repo>/.claude-docs/*.md` | **yes** | thick lazy-loaded: `gotchas.md` (highest leverage), `architecture.md`, `conventions.md`, etc. |
-| **L1-fallback** | `~/.claude/projects/<slug>/memory/project.md` | no | for projects without a repo, or where in-repo isn't appropriate |
+| **L1-fallback** | `~/.claude/projects/<key>/memory/project.md` | no | for projects without a repo, or where in-repo isn't appropriate; keyed by the git remote when there is one |
 | **L2 Session** | `~/.claude/projects/<slug>/memory/SESSION.md` | no | per-task working state — survives compact, dies with task |
 
-Two hooks enforce discipline:
+Five hooks enforce discipline (the first two carry the protocol; README → Hooks describes all of them):
 - **SessionStart** — injects protocol reminder; warns if `SESSION.md` is >24h stale (likely from a different task; model must surface this and ask user before continuing)
 - **PreCompact** — snapshots the last user turns + git position to `memory/compact-snapshot.md` and gives the summarizer instructions; SessionStart re-injects `SESSION.md` after compaction
+- **PostToolUse** — auto-captures new commits and edits of `CLAUDE.md` / `.claude-docs/*.md` into `SESSION.md`
+- **UserPromptSubmit** — tells a session that has written nothing to `SESSION.md` by its third request, once
+- **PreToolUse** — refuses a write that would put a secret into a memory file
 
 The killer move: **gotchas in L1b** + **verbatim Recent turns in L2**. Future sessions hit the same project foot-guns with a one-line warning waiting; post-compact recovery doesn't lose the user's exact wording. Knowledge that should be team-shared lives in git, not on one developer's laptop.
 
@@ -202,6 +205,19 @@ $EDITOR ~/.claude/projects/<slug>/memory/project.md
 ```bash
 source ~/.claude/bin/lib/slug.sh && _resolve_project && echo "$project_dir"
 ```
+
+Inside a git repository that has a remote, `project.md` is keyed by the remote instead, so every clone and subdirectory shares it. `bash ~/.claude/bin/rekey.sh` prints both locations and the one in use; `--move` puts existing path-keyed notes under the remote key. Start the file with a `## Brief` section (up to 3,000 characters): that is what a session is shown at start.
+
+### 5a. (Optional) A task folder in the repository
+
+For a team that keeps a plan per task with the code, add a `.claude-memory` file at the repository root:
+
+```
+task_dir: docs/tasks/<KEY>
+task_key: [A-Z][A-Z0-9]+-[0-9]+
+```
+
+`task_key` (optional — the value above is the default) is an extended regular expression matched against the branch name; the first capture group, if there is one, is the key. On a branch that carries a key, SessionStart names the folder; the agent puts the plan, acceptance criteria and decisions there and keeps only working state in `SESSION.md`. Details: `~/.claude/templates/protocol/workflows.md`.
 
 ### 6. Verify
 
@@ -449,7 +465,8 @@ If `npm install -g @tobilu/qmd` succeeded but `qmd` is not found in hooks, the n
 - **Change staleness threshold.** Edit `session-start.sh`, replace `86400` (seconds = 24h) with whatever you want.
 - **Different `CLAUDE_HOME`.** Set the env var; both hooks honor it.
 - **Different L1b dir name.** If you don't like `.claude-docs/`, pick another (e.g. `docs/agents/`, `.claude/docs/`). Update the doc index in `<repo>/CLAUDE.md` accordingly. The hooks don't care — they only touch account-local memory.
-- **Add more hooks.** PreCompact and SessionStart cover the critical points; you can add UserPromptSubmit, etc., using the same JSON shape.
+- **Add more hooks.** The five shipped hooks cover the critical points; you can add your own on the same events — `install.sh` and `uninstall.sh` touch only the entries that run this package's scripts.
+- **Environment variables** (all optional): `CLAUDE_MEMORY_SCOPE` (`self`, or a comma-separated list of projects `/recall` and the MCP tools may search besides this one), `CLAUDE_MEMORY_IDENTITY` (`off`, or the path of another profile), `CLAUDE_MEMORY_NUDGE_TURNS` (the request on which a silent session is told; `0` = never; default 3), `CLAUDE_MEMORY_GUARD=off` (disable the secret write guard), `CLAUDE_MEMORY_REMOTE_KEY=0` (key `project.md` by path only), `CLAUDE_SESSION_COMPRESS=0`.
 
 ## Files in this archive
 
@@ -464,10 +481,13 @@ If `npm install -g @tobilu/qmd` succeeded but `qmd` is not found in hooks, the n
 - `hooks/session-start.sh` — staleness check + CWD mismatch + privacy redaction + protocol injection
 - `hooks/pre-compact.sh` — compaction checkpoint + summary instructions (calls `bin/compact-snapshot.sh`)
 - `hooks/post-tool-use.sh` — selective auto-capture (git commit, CLAUDE.md / .claude-docs writes)
+- `hooks/user-prompt-submit.sh` — one reminder to a session that has written nothing to SESSION.md
+- `hooks/pre-tool-use.sh` — write guard: no secrets into memory files
 - `commands/{recall,codemap,memory,memstat,onboard-memory,migrate-legacy-memory}.md` — slash commands
 - `bin/{codemap,doctor,memstat,merge-settings,onboard-report,transcript-export,update}.sh` — support scripts
 - `bin/mcp-recall.mjs` — zero-dependency MCP server (memory search for subagents/headless)
-- `bin/lib/{slug,diag,paths,validate-json}.sh` — shared libraries (project-directory resolver, hook outcome journal, PATH augmentation, JSON parser probe)
+- `bin/{user-lines,secret-scan,rekey}.sh` — marked-line check, secret scan of memory files, moving `project.md` to the remote key
+- `bin/lib/{slug,diag,paths,validate-json,user-lines,repo-config,secret-patterns}.sh` — shared libraries (project-directory resolver, hook outcome journal, PATH augmentation, JSON parser probe, marked lines, task-folder config, secret patterns)
 - `install.sh` / `migrate.sh` — installer and legacy-format migration helper
 - `settings.snippet.json` — hooks block to merge into `~/.claude/settings.json`
 - `README.md` / `CHANGELOG.md` / `IDEAS.md` / `LICENSE`

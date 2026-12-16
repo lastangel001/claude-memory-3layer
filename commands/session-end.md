@@ -15,9 +15,10 @@ the start of this session. If they are no longer in context, resolve them with
 the same library the hooks use (never by hand):
 
 ```bash
-DIR=$(source "${CLAUDE_HOME:-$HOME/.claude}/bin/lib/slug.sh" && _resolve_project && printf '%s' "$project_dir")
-SESSION="$DIR/memory/SESSION.md"
-PROJECT="$DIR/memory/project.md"
+source "${CLAUDE_HOME:-$HOME/.claude}/bin/lib/slug.sh"
+_resolve_project && _resolve_project_file
+SESSION="$project_dir/memory/SESSION.md"
+PROJECT="$project_file"        # keyed by the git remote when the repository has one
 ```
 
 If no SESSION.md exists, tell the user there is nothing to close and stop.
@@ -46,6 +47,21 @@ Rules while promoting:
   edits, let the user approve, since they get committed with the code.
 - Pure working-state (last action, next step, transient blockers) is **not**
   promoted — it dies with the task.
+- **A line that ends in `[user YYYY-MM-DD]` is the user's.** Do not remove,
+  reword or archive it at wrap-up. A fact you promote now because the user said
+  "remember" gets the marker with today's date.
+
+### Step 1b — the task folder, when there is one
+
+If SESSION.md carries `task: <KEY>` (the SessionStart hook named a TASK FOLDER in
+the repository), the plan, acceptance criteria and decisions live there, not in
+SESSION.md. At wrap-up:
+
+- Promote what outlives the task — a gotcha, a convention, a contract that
+  stays in force — from the folder into `.claude-docs/`.
+- Remind the user that the folder itself is per-task: when the branch is merged
+  it is either folded into one short record or removed. That is a change to
+  repository files — propose it, let the user decide; never delete it yourself.
 
 ## Step 2 — Log one timeline line
 
@@ -95,6 +111,8 @@ tags: [memory/l2, session]
 
 # Recent turns
 ```
+
+The closed template carries no `task:` line — the task it named is over.
 
 Do **not** delete SESSION.md — a blank template is the resting state; deleting it
 loses the `cwd:` anchor that drives CWD-mismatch detection.

@@ -198,3 +198,25 @@ JSEOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"self-test FAILED"* ]]
 }
+
+# --- the two hooks added in v6.25.0 ---
+
+@test "doctor: the new hooks are installed, registered and the write guard is exercised" {
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/doctor.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"pre-tool-use.sh guard works"* ]]
+  [[ "$output" != *"UserPromptSubmit hook not registered"* ]]
+  [[ "$output" != *"PreToolUse hook not registered"* ]]
+}
+
+@test "doctor: a write guard that lets a secret through fails the check" {
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$TEST_HOME/hooks/pre-tool-use.sh"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/doctor.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"pre-tool-use.sh self-test FAILED"* ]]
+}
+
+@test "doctor: a disabled guard is called out" {
+  run env CLAUDE_HOME="$TEST_HOME" CLAUDE_MEMORY_GUARD=off bash "$REPO_ROOT/bin/doctor.sh"
+  [[ "$output" == *"CLAUDE_MEMORY_GUARD=off"* ]]
+}

@@ -14,6 +14,26 @@ Applies to both `<repo>/.claude-docs/` (L1b) and `~/.claude/projects/<slug>/memo
 - **Frontmatter tags carry semantics.** `tags: [memory/repo, protocol]`, `tags: [memory/l1, format, binary-layout]`. Hierarchical + semantic, Obsidian-native.
 - **Raw data dumps in `raw/`.** Non-markdown (`.txt`, `.tsv`, `.json`, `.bin`) belongs in `raw/` — the one meaningful directory split ("notes" vs "data"). Verbatim transcript exports live in `raw/transcripts/` (machine-written, rotated). Markdown notes stay flat.
 
+## The Brief of project.md
+
+The SessionStart hook does not load `project.md` whole. It inlines the `## Brief` section (up to the next `##` heading; hard cap 3000 characters) and the last five `## Timeline` lines; everything else is read on demand or found by `/recall`.
+
+- Put in the Brief what **every** session needs: what the project is, where it runs, how it ships, what is off limits, the one gotcha that bites most often. Details stay in their own sections.
+- A Brief over the cap is not inlined — the hook tells the agent to read the file and trim. `vault-doctor.sh` flags it, and flags a `project.md` over 8 KB that has no Brief at all.
+- A file with no Brief is read whole, as before.
+
+## Where project.md lives
+
+Keyed by the git remote when the repository has one: `~/.claude/projects/git-<host>--<owner>--<repo>/memory/project.md` — the same file for every clone, linked worktree and subdirectory session. Without a remote: by the working directory (`~/.claude/projects/<slug>/memory/project.md`). The hook names the path; never derive it.
+
+- Notes that already exist under a path key stay there until `bash ~/.claude/bin/rekey.sh --move` — an upgrade never moves memory on its own. `rekey.sh` with no arguments shows both locations.
+- The remote changed: `rekey.sh --from <old url or host/owner/repo>` moves the notes and records an alias (`~/.claude/memory/.project-aliases`), so a clone that still names the old remote keeps finding them.
+- `SESSION.md` is never re-keyed: working state belongs to one working copy.
+
+## Lines the user asked to keep
+
+A line saved because the user said "remember" ends in `[user YYYY-MM-DD]`. Never remove, reword or archive it without their permission. A sidecar next to the file (`.IDENTITY.md.user-lines`, `.project.md.user-lines`) records every marked line; the SessionStart hook and `vault-doctor.sh` report one that is gone or changed. When the user agrees to a change: `bash ~/.claude/bin/user-lines.sh --accept <file>`.
+
 ## When to split a single project.md
 
 - File exceeds ~200 lines, OR

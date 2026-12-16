@@ -250,3 +250,72 @@ path_without_rg() {
   [[ "$output" != *"C--dev-alpha"* ]]
   [[ "$output" == *"## Repo docs"* ]]
 }
+
+# --- session scope and profile (v6.25.0) ---
+
+own_memory() {  # memory of the current directory's project
+  source "$REPO_ROOT/bin/lib/slug.sh"
+  _compute_slug "$PWD"
+  mkdir -p "$TEST_CLAUDE_HOME/projects/$slug/memory"
+  printf '# Goal\nOWN-MARKER retry\n' > "$TEST_CLAUDE_HOME/projects/$slug/memory/SESSION.md"
+}
+
+@test "CLAUDE_MEMORY_SCOPE=self limits the search to this project" {
+  own_memory
+  CLAUDE_MEMORY_SCOPE=self recall retry
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"## Memory (scope: this project)"* ]]
+  [[ "$output" == *"OWN-MARKER"* ]]
+  [[ "$output" != *"C--dev-alpha"* ]]
+  [[ "$output" != *"C--dev-beta"* ]]
+}
+
+@test "a scope list adds the named projects and nothing else" {
+  own_memory
+  CLAUDE_MEMORY_SCOPE="self,C--dev-beta" recall retry
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"scope: this project + 1 more"* ]]
+  [[ "$output" == *"OWN-MARKER"* ]]
+  [[ "$output" == *"C--dev-beta"* ]]
+  [[ "$output" != *"C--dev-alpha"* ]]
+}
+
+@test "CLAUDE_MEMORY_SCOPE=all searches everything, as without the variable" {
+  CLAUDE_MEMORY_SCOPE=all recall --engine rg retry
+  [[ "$output" == *"## Memory (all projects)"* ]]
+  [[ "$output" == *"C--dev-alpha"* ]]
+  [[ "$output" == *"C--dev-beta"* ]]
+}
+
+@test "a limited session never goes through qmd, whose index covers every project" {
+  own_memory
+  make_qmd_stub
+  CLAUDE_MEMORY_SCOPE=self recall retry
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OWN-MARKER"* ]]
+  [[ "$output" != *"C--dev-alpha"* ]]
+  # the stub answers every search with a C--dev-alpha hit: it must not have been asked
+  ! grep -qE '^(search|query) ' "$QMD_STUB_LOG" 2>/dev/null
+  rm -rf "$STUB_DIR"
+}
+
+@test "CLAUDE_MEMORY_IDENTITY set: the identity file is left out of the search" {
+  recall --engine rg terse
+  [[ "$output" == *"prefers terse answers"* ]]
+  CLAUDE_MEMORY_IDENTITY=off recall --engine rg terse
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"prefers terse answers"* ]]
+  CLAUDE_MEMORY_IDENTITY=off recall retry
+  [[ "$output" == *"identity left out"* ]]
+  [[ "$output" == *"C--dev-alpha"* ]]
+}
+
+@test "--timeline honours the scope" {
+  seed_timelines
+  own_memory
+  CLAUDE_MEMORY_SCOPE="self,C--dev-beta" recall --timeline
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"## Timeline (scope: CLAUDE_MEMORY_SCOPE)"* ]]
+  [[ "$output" == *"queue rewrite"* ]]
+  [[ "$output" != *"2026-03-10"* ]]
+}
