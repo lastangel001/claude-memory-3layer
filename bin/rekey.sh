@@ -45,9 +45,11 @@ if [[ "$mode" == "from" && -z "$from" ]]; then
   exit 2
 fi
 
+# Filled in by _resolve_project_file. Named here because a `shellcheck disable`
+# directive covers one command only, and these are read all over the script.
+project_key=""; project_file=""; project_path_file=""
 _resolve_project
 _resolve_project_file "$PWD"
-# shellcheck disable=SC2154  # set by _resolve_project_file
 key="$project_key"
 if [[ -z "$key" ]]; then
   echo "rekey: this directory has no usable git remote — project.md stays keyed by path:"

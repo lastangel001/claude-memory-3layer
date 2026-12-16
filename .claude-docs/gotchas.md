@@ -261,6 +261,8 @@ confidence: verified
 
 **Lesson:** shellcheck is not installed on the dev machine, so this class only surfaces in CI — open a PR rather than pushing to `main`, and read the ubuntu job first: a failure there in seconds means lint, not tests.
 
+**Again in v6.25.0** — four more, in `bin/recall.sh`, `bin/rekey.sh`, `bin/user-lines.sh`: a variable set by a sourced function and read in several commands, with one directive above the first of them. shellcheck reports each variable once, at its first *uncovered* reference, so the report moves down the file as directives are added. For a script that reads a library's outputs in more than one place, name them before the call (`project_file=""`) instead: an assignment in the file settles SC2154 for every later reference. The log of a finished job is readable while the rest of the run is still going: `gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs` (`gh run view --log-failed` waits for the whole run).
+
 ## A sourced helper that returns 1 killed the background refresh for months
 
 confidence: verified

@@ -52,6 +52,7 @@ if [[ ${#files[@]} -eq 0 ]]; then
 fi
 
 rc=0; total=0
+_ul_count=0; _ul_missing=""   # set by _user_lines_check on every call
 for _f in ${files[@]+"${files[@]}"}; do
   _user_lines_check "$_f" "$accept"
   total=$((total + _ul_count))

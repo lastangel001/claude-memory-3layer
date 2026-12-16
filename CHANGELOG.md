@@ -27,7 +27,7 @@ Nine changes that came out of comparing this line with [xchg-app/memory-3layer](
 
 **Known limits**
 - The write guard reads the text of a command. A value that exists only at run time (read from a variable or a file and redirected into a memory file), or a write made by a tool outside the matcher, is not seen; `vault-doctor.sh` catches both afterwards. IDEAS.md → Parked.
-- `shellcheck` was not available on the machine this release was built on; the changed scripts were checked with `bash -n` and the test suite, and CI runs shellcheck.
+- `shellcheck` is not installed on the machine this release was built on, so its first run was the pull request's CI. It found four `SC2154` warnings in `bin/recall.sh`, `bin/rekey.sh` and `bin/user-lines.sh` — variables set by a sourced library and read in more than one command, where a `disable` directive covers only one. The scripts now name those variables before the call that fills them. No behaviour change.
 
 ## v6.24.2 — 2026-12-11 — a Cyrillic commit subject no longer costs the hand-back
 

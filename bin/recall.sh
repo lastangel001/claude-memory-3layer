@@ -61,6 +61,7 @@ export QMD_LLAMA_GPU="${QMD_LLAMA_GPU:-none}"   # Vulkan default crashes on some
 own_dirs=(); scope_dirs=()
 _project_dirs() {
   local d s
+  project_file=""        # set by _resolve_project_file; named here so shellcheck sees an assignment
   _resolve_project
   _resolve_project_file "$PWD"
   own_dirs=()

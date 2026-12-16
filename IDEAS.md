@@ -143,6 +143,10 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 
 **Blocked on:** deciding what counts as "current" needs a model. The script can do the backup, the split and the coverage check; the model chooses which lines stay.
 
+#### L/S — shellcheck in the local loop
+
+shellcheck is CI-only, so a lint warning costs a push and a red run: twice now it was `SC2154` on a variable set by a sourced library, and each time the tests never ran on that job. `.githooks/pre-commit` could run it when it is on PATH and say plainly when it is not, and INSTALL.md could name the one-line install per platform. Blocked on nothing but a decision whether a dev dependency is worth documenting for a repo whose users need none.
+
 #### L/S — `cut -c` left in display paths; recall test assumes `rg` outside `/usr/bin`
 
 **What:** `bin/memstat.sh` (`cut -c1-58`) and `bin/recall.sh` (`cut -c1-240`) still truncate by bytes; `tests/recall.bats` "works when ripgrep is absent" fails on a machine where `rg` lives in `/usr/bin` (taking that directory off PATH removes `bash` too).
