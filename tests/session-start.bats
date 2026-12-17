@@ -1085,3 +1085,19 @@ EOF
   # shown in the order they happened
   [[ "$output" == *"TL-TWO"*"TL-SIX newest"* ]]
 }
+
+# --- a partial install: a library the hook sources is not there ---
+
+@test "a missing library ends in the fallback JSON that names it, not in exit 1 with no output" {
+  for lib in slug.sh validate-json.sh; do
+    cp "$REPO_ROOT/bin/lib/"*.sh "$TEST_CLAUDE_HOME/bin/lib/"
+    rm -f "$TEST_CLAUDE_HOME/bin/lib/$lib"
+    run_hook
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'"hookEventName":"SessionStart"'* ]]
+    [[ "$output" == *"MEMORY HOOK ERROR"* ]]
+    [[ "$output" == *"missing-lib=$lib"* ]]
+    json_is_valid "$output"
+  done
+  grep -q 'missing-lib=slug.sh' "$TEST_CLAUDE_HOME/debug/hook-trace.log"
+}

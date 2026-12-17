@@ -35,14 +35,23 @@ fi
 # ERR trap — on any unguarded failure, emit fallback JSON and exit cleanly.
 # Hook MUST NOT block session start; fallback JSON warns the user instead of silence.
 _hook_error() {
-  local rc=$1 lineno=$2
-  echo "[$(date -Iseconds)] SessionStart ERROR rc=${rc} line=${lineno}" \
+  local rc=$1 lineno=$2 why="${3:-}"   # why: a fixed, JSON-safe phrase from this file
+  echo "[$(date -Iseconds)] SessionStart ERROR rc=${rc} line=${lineno}${why:+ ($why)}" \
     >> "$CLAUDE_HOME/debug/hook-trace.log" 2>/dev/null || :
-  declare -F _diag >/dev/null 2>&1 && _diag SessionStart failed "line=${lineno} rc=${rc}"
-  printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"MEMORY HOOK ERROR: session-start.sh failed at line %s. Check ~/.claude/debug/hook-trace.log."}}\n' "$lineno"
+  declare -F _diag >/dev/null 2>&1 && _diag SessionStart failed "line=${lineno} rc=${rc}${why:+ $why}"
+  printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"MEMORY HOOK ERROR: session-start.sh failed at line %s%s. Check ~/.claude/debug/hook-trace.log."}}\n' "$lineno" "${why:+ ($why)}"
   exit 0
 }
 trap '_hook_error $? "${BASH_LINENO[0]}"' ERR
+
+# A library that is not there. `source` of a missing file ends the script at
+# once under `set -e`, and bash does not run the ERR trap for it: the hook would
+# exit 1 with nothing on stdout. Check first, and leave through the same door as
+# every other failure.
+_require_lib() {
+  [[ -f "${CLAUDE_HOME}/bin/lib/$1" ]] \
+    || _hook_error 127 "${BASH_LINENO[0]}" "missing-lib=$1, re-run install.sh"
+}
 
 # Hook stdin: Claude Code sends a JSON object (session_id, transcript_path,
 # cwd, source, ...). Read it without blocking — the hook is also run by hand,
@@ -62,6 +71,7 @@ _degrade() { _diag_outcome="degraded"; _diag_notes="${_diag_notes}${_diag_notes:
 # Resolve the project directory + canonical cwd via shared library. The slug
 # comes from the transcript path Claude Code hands us (exact), falling back to
 # the formula. Needed before the background block (transcript export is per-slug).
+_require_lib slug.sh
 # shellcheck source=../bin/lib/slug.sh
 source "${CLAUDE_HOME}/bin/lib/slug.sh"
 _resolve_project "$_hook_input"
@@ -69,6 +79,7 @@ _resolve_project "$_hook_input"
 [[ "$slug_source" == "legacy" ]] && _degrade "legacy-slug-dir"
 
 # Shared JSON validator (python3 → node → jq). Used for the final hook output.
+_require_lib validate-json.sh
 # shellcheck source=../bin/lib/validate-json.sh
 source "${CLAUDE_HOME}/bin/lib/validate-json.sh"
 

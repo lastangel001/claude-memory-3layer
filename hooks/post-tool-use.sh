@@ -48,18 +48,28 @@ mkdir -p "$CLAUDE_HOME/debug" 2>/dev/null || true
 
 # ERR trap — log failure and exit cleanly (hook must never block tool execution).
 _hook_error() {
-  local rc=$1 lineno=$2
-  echo "[$(date -Iseconds)] PostToolUse ERROR rc=${rc} line=${lineno}" \
+  local rc=$1 lineno=$2 why="${3:-}"
+  echo "[$(date -Iseconds)] PostToolUse ERROR rc=${rc} line=${lineno}${why:+ ($why)}" \
     >> "$CLAUDE_HOME/debug/hook-trace.log" 2>/dev/null || :
-  declare -F _diag >/dev/null 2>&1 && _diag PostToolUse failed "line=${lineno} rc=${rc}"
+  declare -F _diag >/dev/null 2>&1 && _diag PostToolUse failed "line=${lineno} rc=${rc}${why:+ $why}"
   exit 0
 }
 trap '_hook_error $? "${BASH_LINENO[0]}"' ERR
+
+# A library that is not there. `source` of a missing file ends the script at
+# once under `set -e`, and bash does not run the ERR trap for it: the hook would
+# exit 1 with nothing on stdout. Check first, and leave through the same door as
+# every other failure.
+_require_lib() {
+  [[ -f "${CLAUDE_HOME}/bin/lib/$1" ]] \
+    || _hook_error 127 "${BASH_LINENO[0]}" "missing-lib=$1, re-run install.sh"
+}
 
 # --- Parse JSON (python3 preferred; node fallback; jq fallback; grep last-resort) ---
 # Parser is chosen by _json_parser, which probes that the interpreter actually
 # RUNS — a Windows Store `python3` stub satisfies `command -v` but exits non-zero,
 # so presence-only detection would silently pick a parser that can't parse.
+_require_lib validate-json.sh
 # shellcheck source=../bin/lib/validate-json.sh
 source "${CLAUDE_HOME}/bin/lib/validate-json.sh"
 
@@ -115,6 +125,7 @@ else
 fi
 
 # --- Resolve the project's SESSION.md (same resolver the SessionStart hook uses) ---
+_require_lib slug.sh
 # shellcheck source=../bin/lib/slug.sh
 source "${CLAUDE_HOME}/bin/lib/slug.sh"
 _resolve_project "$input"
