@@ -6,6 +6,9 @@
 - **`# Carried over` in the closed SESSION.md.** The wrap-up wiped SESSION.md to a template with a place for the finished task's name and nothing else, so a question the task left open either vanished or was kept under `# Open questions` of a session marked `status: done`, where nothing says whether it is live. `/session-end` now puts the open questions and follow-ups that outlive the task under `# Carried over`, one line each; a question the task answered is not carried. The next task in that project reads the section first: a line that belongs to it moves to its `# Open questions`, a line that no longer matters is dropped with a word to the user. Rule 6 of the protocol and `workflows.md` say the same.
 - **The transcript export records that it finished, and `doctor.sh` checks it.** SessionStart writes `memory/raw/transcripts/.last-export` when it kicks the export off in the background; nothing recorded whether the export reached its end, so one that died every time — no working interpreter, a crash — looked healthy from the marker. `transcript-export.sh` writes `.last-export-done` when it reaches its end, and `doctor.sh` has a "Transcript export" section: a project whose kick-off is more than ten minutes old with no later completion is flagged, with the command to run it by hand. A kick-off older than the installed script is left out — that script may have written no stamp.
 
+**Docs**
+- IDEAS.md: three open items for the write guard, from a comparison with a package built on 6.25.0 — ask before a line the user asked to keep is removed, a `password` kind for short passwords with special characters, and no refusal for a command that only reads a memory file.
+
 **Tests**
 - 4 new (357 in all): the export leaves a completion stamp when it finishes and none when it is switched off; the health check on an export that did not finish, on one that did, and on a kick-off it cannot judge (older than the script, or minutes old).
 

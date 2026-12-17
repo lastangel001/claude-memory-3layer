@@ -156,6 +156,24 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 
 shellcheck is CI-only, so a lint warning costs a push and a red run: twice now it was `SC2154` on a variable set by a sourced library, and each time the tests never ran on that job. `.githooks/pre-commit` could run it when it is on PATH and say plainly when it is not, and INSTALL.md could name the one-line install per platform. Blocked on nothing but a decision whether a dev dependency is worth documenting for a repo whose users need none.
 
+#### M/S — The write guard asks before a line the user asked to keep is removed
+
+**What:** a line that ends in `[user YYYY-MM-DD]` is watched after the fact: the sidecar comparison reports one that disappeared. The PreToolUse guard could ask at the edit instead — an `Edit` / `MultiEdit` whose replaced text touches such a line and whose new text no longer holds it, a `Write` whose content lacks it — with `permissionDecision: "ask"`. The same for a shell command that overwrites `project.md` or `IDENTITY.md` (`>`, `tee` without `-a`, `Set-Content`, `Out-File`, `sed -i`); an append passes.
+**Why:** the report comes when the line is already gone and has to be restored from a backup or from memory. A package built on 6.25.0 moved this check in front of the edit, and a review of it found the shell-command case.
+**How:** the guard already reads the target path and, with a JSON parser, the new text; it needs the current file's marked lines and the replaced text. No parser → keep today's behaviour (report after the fact). Tests: an edit that drops the line asks, one that keeps it passes, an append command passes, an overwrite asks.
+
+#### M/S — Passwords the secret patterns do not see
+
+**What:** `assigned-secret` wants 20 or more characters from letters, digits and `+_=-` after the keyword, so a database password of ten characters with a `!` or `#` in it passes — checked: a made-up value after `PGPASSWORD=` is not flagged. Add a `password` kind: after `password`, `passwd` or a name that ends in `_pwd`, eight or more characters, special characters included; a value that starts with `$`, `%`, `<` or `{` is a reference to a variable, not a password. Also worth a look in the same pass: the newer GitLab token prefixes, and `LC_ALL=C grep -a` so the scan does not depend on the locale or stop at a stray byte.
+**Why:** the guard promises that a secret nobody marked does not reach a memory file; short passwords are the commonest kind in notes about a stand or a database.
+**How:** one more pattern in `bin/lib/secret-patterns.sh`, decided in bash like the existing kind; every new or loosened pattern gets a test for a made-up hit and one for a look-alike that must pass (a variable reference, a word with no digit).
+
+#### L/S — The write guard refuses a command that only reads a memory file
+
+**What:** for `Bash` / `PowerShell` the guard scans the whole event as soon as a memory file is named anywhere in it. Checked: a command that counts lines in `SESSION.md` and, further on, echoes a token-shaped string to something else is refused. Scan only when the command writes to such a path — a redirect, `tee`, `Set-Content` / `Add-Content` / `Out-File`, `sed -i`.
+**Why:** a refusal with no write behind it teaches people to switch the guard off. This narrows what the parked item "The write guard sees the command, not what the command does" describes; it does not solve it.
+**How:** one `grep -E` for "a write operator followed by a memory path" before the scan; reading and searching pass untouched.
+
 #### L/S — a fresh transcript export waits for the index; `.claude-private` is read from the current directory
 
 **What:** since v6.25.2 a project is exported at most every 15 minutes, but `qmd update` still runs once in 6 hours for the machine, so with qmd installed a new export can be invisible to `/recall` for that long (the ripgrep path sees it at once). Separately, `transcript-export.sh <slug>` decides privacy by `.claude-private` in `$PWD`: run by hand from another directory, it exports a project that opted out.
