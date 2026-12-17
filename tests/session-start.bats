@@ -718,6 +718,56 @@ EOF
   [ ! -f "$TEST_CLAUDE_HOME/.qmd-last-refresh-done" ]
 }
 
+# --- transcript export: its own marker, one per project (v6.25.2) ---
+
+tx_setup() {  # a project with one session file; the export script installed
+  TX_PROJ="$TEST_CLAUDE_HOME/projects/C--tx-proj"
+  mkdir -p "$TX_PROJ"
+  cp "$REPO_ROOT/bin/transcript-export.sh" "$TEST_CLAUDE_HOME/bin/"
+  printf '%s\n' '{"type":"user","message":{"role":"user","content":"export me please"}}' > "$TX_PROJ/abc.jsonl"
+  printf '%s' '{"session_id":"s","transcript_path":"C:\\Users\\u\\.claude\\projects\\C--tx-proj\\abc.jsonl","source":"startup"}' > "$WORK_DIR/.in.json"
+}
+
+@test "transcript export runs inside the 6h qmd window, whatever another project's marker says" {
+  tx_setup
+  date +%s > "$TEST_CLAUDE_HOME/.qmd-last-refresh"
+  mkdir -p "$TEST_CLAUDE_HOME/projects/C--other/memory/raw/transcripts"
+  date +%s > "$TEST_CLAUDE_HOME/projects/C--other/memory/raw/transcripts/.last-export"
+  run bash -c "bash '$REPO_ROOT/hooks/session-start.sh' < '$WORK_DIR/.in.json'"
+  [ "$status" -eq 0 ]
+  json_is_valid "$output"
+  wait_for_file "$TX_PROJ/memory/raw/transcripts/abc.md"
+  grep -q "export me please" "$TX_PROJ/memory/raw/transcripts/abc.md"
+  [ -s "$TX_PROJ/memory/raw/transcripts/.last-export" ]
+  # The index refresh keeps its own, machine-wide window.
+  [ ! -f "$TEST_CLAUDE_HOME/.qmd-last-refresh-done" ]
+}
+
+@test "a start inside the project's own export window does not export again" {
+  tx_setup
+  date +%s > "$TEST_CLAUDE_HOME/.qmd-last-refresh"
+  mkdir -p "$TX_PROJ/memory/raw/transcripts"
+  date +%s > "$TX_PROJ/memory/raw/transcripts/.last-export"
+  run bash -c "bash '$REPO_ROOT/hooks/session-start.sh' < '$WORK_DIR/.in.json'"
+  [ "$status" -eq 0 ]
+  sleep 2
+  [ ! -e "$TX_PROJ/memory/raw/transcripts/abc.md" ]
+}
+
+@test "no export is kicked off for an opted-out machine or a private project" {
+  tx_setup
+  date +%s > "$TEST_CLAUDE_HOME/.qmd-last-refresh"
+  touch "$TEST_CLAUDE_HOME/.transcript-export-disabled"
+  run bash -c "bash '$REPO_ROOT/hooks/session-start.sh' < '$WORK_DIR/.in.json'"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TX_PROJ/memory/raw/transcripts/.last-export" ]
+  rm -f "$TEST_CLAUDE_HOME/.transcript-export-disabled"
+  touch "$WORK_DIR/.claude-private"
+  run bash -c "bash '$REPO_ROOT/hooks/session-start.sh' < '$WORK_DIR/.in.json'"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TX_PROJ/memory/raw/transcripts/.last-export" ]
+}
+
 # --- git worktrees: project.md is shared, SESSION.md is per worktree ---
 
 @test "linked worktree: project.md points at the main checkout, SESSION.md stays local" {

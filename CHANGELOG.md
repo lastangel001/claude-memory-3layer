@@ -1,5 +1,24 @@
 # Changelog
 
+## v6.25.2 — 2026-12-17 — transcripts are exported for every project, and a long one keeps its end
+
+`vault-doctor.sh` reported transcript exports "over the cap" in several projects. The report was wrong, and the look behind it found that most sessions were not exported at all.
+
+**Fixed**
+- **Transcripts were exported for one project per six hours, machine-wide.** SessionStart ran `transcript-export.sh` only inside the background `qmd update` block, and that block is debounced by one marker for the whole machine (`~/.claude/.qmd-last-refresh`). Of all the projects opened in a six-hour window only the one whose session opened it was exported; a project used less often than its neighbours could go weeks with no export, and `/recall` could not quote its conversations. The export has its own marker now, one per project (`memory/raw/transcripts/.last-export`), and a window that only keeps a burst of starts (resume, compact, clear) from converting the same files again: 15 minutes, `TRANSCRIPT_EXPORT_INTERVAL` in seconds. `qmd update` keeps its six-hour window, so an export made outside it reaches the index with the next refresh.
+- **`vault-doctor.sh` compared a project's whole transcript directory with the per-file cap.** `transcript-export.sh` truncates each export to `TRANSCRIPT_MAX_BYTES`; the doctor summed every export of a project and held the sum against the same number (and against 307,200 where the export uses 300,000), so any project with a few long sessions was "over the cap — rolling window may be misconfigured". It now checks each file against the cap, with room for the header, and separately names exports past `TRANSCRIPT_KEEP_DAYS`.
+- **On Windows an export came out with CRLF line ends and over its cap.** The python converter opened the target in text mode, which turns every `\n` into `\r\n` after the cap has been applied: a capped export was a percent or so larger than the cap. It is written with `\n` now. (The node converter was not affected.)
+
+**Changed**
+- **A session over the per-file cap keeps its end, not its start.** The export kept the first 300,000 bytes and dropped the latest turns — the part a search after a compaction is for. It now keeps the last 300,000, starting at a whole message, under a line that says the earlier part is left out.
+- **`vault-doctor.sh --fix` removes transcript exports past the retention window.** The export deletes them only when that project is next exported, so a project nobody opens kept its old exports; the doctor reports them, and `--fix` deletes them.
+
+**Tests**
+- 9 new (343 in all): the kept end of a long session (and no CRLF in it), a whole short one, one message longer than the cap (still valid UTF-8); the doctor on several files under the cap, one file over it, and exports past the window with and without `--fix`; the hook exporting inside the six-hour qmd window, not exporting inside the project's own window, and writing no marker for an opted-out machine or a private project.
+
+**Upgrade note**
+- Nothing to run. Sessions of the last 30 days that were never exported are exported at their project's next session start. An export already written with its start kept stays as it is until its session file changes or the window removes it.
+
 ## v6.25.1 — 2026-12-17 — the start load counts characters and picks Timeline lines by date
 
 Three defects in the bounded start load of v6.25.0, found on the first project notes written in Russian.

@@ -118,7 +118,37 @@ if mkdir "$qmd_marker_lock" 2>/dev/null; then
   fi
   rmdir "$qmd_marker_lock" 2>/dev/null || true
 fi
-if [[ "$qmd_refresh_needed" == "1" ]]; then
+
+# --- transcript export (debounced per project, background) ---
+# Until v6.25.2 the export ran only inside the qmd refresh, whose marker is one
+# for the whole machine: of all the projects opened in a 6h window only the one
+# that opened it was exported, and most sessions never were. The export has its
+# own marker now, one per project. Its window (TRANSCRIPT_EXPORT_INTERVAL
+# seconds, default 900) only keeps a burst of starts — resume, compact, clear —
+# from converting the same files again; the export itself is incremental.
+tx_export_needed=0
+# canonical_slug is set by _resolve_project above. Transcripts live in Claude
+# Code's own directory, even when memory is read from a legacy-formula one.
+_tx_slug="${canonical_slug:-}"
+_tx_proj="$CLAUDE_HOME/projects/$_tx_slug"
+if [[ -n "$_tx_slug" && -d "$_tx_proj" \
+      && -f "$CLAUDE_HOME/bin/transcript-export.sh" \
+      && ! -f "$CLAUDE_HOME/.transcript-export-disabled" \
+      && ! -f "$PWD/.claude-private" ]]; then
+  _tx_marker="$_tx_proj/memory/raw/transcripts/.last-export"
+  _tx_now=$(date +%s)
+  _tx_last=$(cat "$_tx_marker" 2>/dev/null || echo 0)
+  [[ "$_tx_last" =~ ^[0-9]+$ ]] || _tx_last=0
+  _tx_gap="${TRANSCRIPT_EXPORT_INTERVAL:-900}"
+  [[ "$_tx_gap" =~ ^[0-9]+$ ]] || _tx_gap=900
+  if [[ $((_tx_now - _tx_last)) -ge $_tx_gap ]]; then
+    tx_export_needed=1
+    # Written BEFORE spawning, like the qmd marker: a second start sees it.
+    { mkdir -p "${_tx_marker%/*}" && printf '%s\n' "$_tx_now" > "$_tx_marker"; } 2>/dev/null || true
+  fi
+fi
+
+if [[ "$qmd_refresh_needed" == "1" || "$tx_export_needed" == "1" ]]; then
   (
     # Best-effort block: errexit has no business here. Until v6.21.0 it was
     # inherited from the hook, and the block died on its first line (paths.sh
@@ -136,23 +166,24 @@ if [[ "$qmd_refresh_needed" == "1" ]]; then
     _augment_node_path
     _bg_note=""
     # Verbatim transcript export (rolling window) BEFORE qmd update so fresh
-    # exports land in the same index refresh. Opt-out + privacy handled inside.
-    if [[ -f "$CLAUDE_HOME/bin/transcript-export.sh" ]]; then
-      # Transcripts live in Claude Code's own directory, even when memory is
-      # being read from a legacy-formula directory.
-      # shellcheck disable=SC2154  # canonical_slug set by _resolve_project above
-      bash "$CLAUDE_HOME/bin/transcript-export.sh" "$canonical_slug" >> "$_bg_log" 2>&1
+    # exports land in the same index refresh. Opt-out + privacy handled inside
+    # as well. An export outside a qmd refresh reaches the index with the next
+    # refresh (at most 6h later).
+    if [[ "$tx_export_needed" == "1" ]]; then
+      bash "$CLAUDE_HOME/bin/transcript-export.sh" "$_tx_slug" >> "$_bg_log" 2>&1
       _bg_note="export=rc$?"
     fi
-    if command -v qmd >/dev/null 2>&1; then
-      QMD_LLAMA_GPU="${QMD_LLAMA_GPU:-none}" qmd update >> "$_bg_log" 2>&1
-      _bg_note="${_bg_note}${_bg_note:+ }qmd-update=rc$?"
-    else
-      _bg_note="${_bg_note}${_bg_note:+ }qmd=absent"
+    if [[ "$qmd_refresh_needed" == "1" ]]; then
+      if command -v qmd >/dev/null 2>&1; then
+        QMD_LLAMA_GPU="${QMD_LLAMA_GPU:-none}" qmd update >> "$_bg_log" 2>&1
+        _bg_note="${_bg_note}${_bg_note:+ }qmd-update=rc$?"
+      else
+        _bg_note="${_bg_note}${_bg_note:+ }qmd=absent"
+      fi
+      # Completion stamp: doctor.sh compares it with the kick-off marker to tell
+      # "refresh finished" from "refresh was started and then killed".
+      date +%s > "$CLAUDE_HOME/.qmd-last-refresh-done" 2>/dev/null
     fi
-    # Completion stamp: doctor.sh compares it with the kick-off marker to tell
-    # "refresh finished" from "refresh was started and then killed".
-    date +%s > "$CLAUDE_HOME/.qmd-last-refresh-done" 2>/dev/null
     declare -F _diag >/dev/null 2>&1 && _diag SessionStartBg ok "$_bg_note"
     exit 0
   ) </dev/null >/dev/null 2>&1 &
