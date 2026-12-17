@@ -15,7 +15,9 @@
 #   - opt-out: touch ~/.claude/.transcript-export-disabled
 #
 # Incremental: a .jsonl is skipped when its export is already newer.
-# Rotation: exports older than TRANSCRIPT_KEEP_DAYS (default 30) are deleted.
+# Window: a session whose last entry is older than TRANSCRIPT_KEEP_DAYS
+#   (default 30) is not exported. The last ENTRY, not the date of the file.
+# Rotation: exports older than TRANSCRIPT_KEEP_DAYS are deleted.
 # Cap: TRANSCRIPT_MAX_BYTES (default 300000) per file. A longer session keeps
 #   its END — the latest turns are what a search after a compaction is for —
 #   starting at a message boundary, under a line that says the start is left out.
@@ -27,6 +29,7 @@ set -euo pipefail
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 KEEP_DAYS="${TRANSCRIPT_KEEP_DAYS:-30}"
 MAX_BYTES="${TRANSCRIPT_MAX_BYTES:-300000}"
+[[ "$KEEP_DAYS" =~ ^[0-9]+$ ]] || KEEP_DAYS=30
 
 log() {
   echo "[$(date -Iseconds)] transcript-export: $*" \
@@ -182,6 +185,24 @@ JSEOF
 
 mkdir -p "$out_dir"
 
+# The window is measured from a session's last entry. The date of the file says
+# less: Claude Code appends bookkeeping lines that carry no timestamp (cost,
+# title, mode) to sessions that ended months ago, and the file then looks as if
+# it changed today. GNU date takes the epoch as -d @N, BSD date as -r N.
+_cutoff_epoch=$(( $(date +%s) - KEEP_DAYS * 86400 ))
+cutoff=$(date -u -d "@$_cutoff_epoch" +%Y%m%d%H%M%S 2>/dev/null \
+  || date -u -r "$_cutoff_epoch" +%Y%m%d%H%M%S 2>/dev/null || true)
+[[ "$cutoff" =~ ^[0-9]{14}$ ]] || cutoff=""
+
+# $1 = session file. Prints its newest "timestamp" as 14 digits (UTC), or
+# nothing when the last 256 KB hold none. The newest, not the last one: a tool
+# result may carry a timestamp of its own, from any year.
+_last_entry() {
+  tail -c 262144 "$1" 2>/dev/null \
+    | grep -aoE '"timestamp":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}' \
+    | LC_ALL=C sort | tail -n 1 | tr -cd '0-9' || true
+}
+
 exported=0
 shopt -s nullglob
 for src in "$proj_dir"/*.jsonl; do
@@ -192,6 +213,14 @@ for src in "$proj_dir"/*.jsonl; do
   # Don't export sessions already past the retention window.
   if [[ -n "$(find "$src" -maxdepth 0 -mtime "+$KEEP_DAYS" 2>/dev/null)" ]]; then
     continue
+  fi
+  # The file is recent: ask the session itself. No timestamp to read (or no
+  # cutoff to compare with) leaves the date of the file as the only evidence.
+  if [[ -n "$cutoff" ]]; then
+    last=$(_last_entry "$src")
+    if [[ "$last" =~ ^[0-9]{14}$ ]] && (( 10#$last < 10#$cutoff )); then
+      continue
+    fi
   fi
 
   tmp="$dst.tmp.$$"

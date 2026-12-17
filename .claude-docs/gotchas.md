@@ -229,13 +229,17 @@ src: hooks/pre-compact.sh#compact-snapshot.sh @ abbb81b
 ## Hook context is capped at 10,000 characters — and the overflow is a preview, not an error
 
 confidence: inferred (the cap and the spill behaviour — from the hooks reference) · verified (the two traps below — reproduced in tests)
-src: hooks/session-start.sh#_CONTEXT_CAP @ abbb81b
+src: hooks/session-start.sh#_CONTEXT_CAP @ b74436f
 
 A hook's `additionalContext` (and plain stdout) is capped at 10,000 characters *per string*. Above it Claude Code saves the text to a file and gives the model the path plus the first 2,000 characters — and does **not** ask the model to read the file. So an oversized SessionStart context silently loses its tail, which is exactly where re-injected state sits.
 
-`session-start.sh` therefore budgets (`_CONTEXT_CAP=9500`): inline SESSION.md only up to 5,000 chars and the snapshot up to 2,200, shed the snapshot first when the fixed part has grown (warnings, `.claude-private` list), and fall back to an explicit "READ NOW" instruction instead of overflowing. Lengths are measured with `${#var}`, which counts bytes under a byte-oriented locale — conservative, never over.
+`session-start.sh` therefore budgets (`_CONTEXT_CAP=9500`): inline SESSION.md only up to 5,000 chars and the snapshot up to 2,200; when the whole does not fit (warnings, `.claude-private` list), shed the Brief of `project.md` first, then the snapshot, and fall back to an explicit "READ NOW" instruction instead of overflowing. Lengths are measured in characters with `_char_len` — see "`${#var}` in a hook counts bytes" below.
 
-Two traps found while building it: truncating with `${var:0:N}` can split a multibyte character and produce invalid UTF-8, which fails JSON validation and used to cost the *whole* context (truncate on line boundaries with awk); and file content can carry control characters `json_escape` does not cover (strip them with `tr`, and if the inlined record still breaks the envelope, re-emit without it rather than falling back to the bare error).
+Two traps found while building it: truncating with `${var:0:N}` can split a multibyte character and produce invalid UTF-8, which fails JSON validation and used to cost the *whole* context (truncate on line boundaries with awk); and file content can carry control characters `json_escape` does not cover (strip them with `tr`, and if the inlined record still breaks the envelope, re-emit without it rather than falling back to the bare error). A cut by offset that remains — `${_ul_l:0:200}` in the report of missing user lines — is followed by `_ctrl_clean`, whose `iconv -c` drops a split character.
+
+### History
+- 2026-11 → 2026-12-17, v6.21.0 → v6.25.1: was "Lengths are measured with `${#var}`, which counts bytes under a byte-oriented locale — conservative, never over". Conservative to the point of halving every cap for Cyrillic text; `_char_len` replaced it.
+- 2026-11 → 2026-12-16, v6.21.0 → v6.25.0: was "shed the snapshot first when the fixed part has grown". The Brief, inlined since v6.25.0, is shed before the snapshot.
 
 ## The transcript `.jsonl` is internal and may lag
 
@@ -266,15 +270,18 @@ confidence: verified
 ## A sourced helper that returns 1 killed the background refresh for months
 
 confidence: verified
-src: bin/lib/paths.sh#_add_path @ abbb81b, hooks/session-start.sh#.qmd-last-refresh-done @ abbb81b
+src: bin/lib/paths.sh#_add_path @ abbb81b, hooks/session-start.sh#.qmd-last-refresh-done @ b74436f
 
 **Symptom:** on a long-lived install the qmd index was months old and held a small fraction of the memory files; no transcript had ever been exported; `~/.claude/logs/` was empty. No error anywhere, and `.qmd-last-refresh` looked fresh.
 
 **Cause:** the SessionStart background block is a subshell of a `set -euo pipefail` script. Its first real line called `_augment_node_path`, whose helper ended with `[[ -d "$p" ]] && PATH="$p:$PATH"` — status 1 for a directory that does not exist. The list of candidate directories mixes Windows, Linux and Homebrew paths, so on **every** machine some are missing: errexit ended the subshell before the transcript export and before `qmd update`. The kick-off marker is written *before* the block is spawned, so from outside it looked like the refresh ran. (Same root as the bats-teardown gotcha above; `memstat.sh` sources the same file without `set -e` and never noticed.)
 
-**Fix (v6.21.0):** `_add_path` returns 0 explicitly; the block starts with `set +e` and `trap - ERR` (it is best-effort — errexit has no business there); it writes `.qmd-last-refresh-done` at the end and a `SessionStartBg` line to the outcome journal. `doctor.sh` and `/memstat` compare kick-off and completion. `tests/session-start.bats` runs the block against a qmd stub and waits for the stamp.
+**Fix (v6.21.0):** `_add_path` returns 0 explicitly; the block starts with `set +e` and `trap - ERR` (it is best-effort — errexit has no business there); it writes `.qmd-last-refresh-done` when the index refresh is done and a `SessionStartBg` line to the outcome journal. `doctor.sh` and `/memstat` compare kick-off and completion. `tests/session-start.bats` runs the block against a qmd stub and waits for the stamp. Since v6.25.2 the block also runs for the transcript export alone; the stamp is written only when the qmd part ran, so the comparison covers the index refresh and nothing else. The export's own marker (`memory/raw/transcripts/.last-export`) is a kick-off marker: its outcome is only the `SessionStartBg … export=rcN` journal line, and no health check reads it yet (open item in IDEAS.md).
 
 **Lesson:** (1) a function in a sourced library must end with an explicit `return 0` unless its status is its contract. (2) A "started" marker proves nothing — record completion, and have the health check compare the two. (3) Anything a hook runs in the background needs a test that waits for its effect; "the hook exited 0" does not cover it.
+
+### History
+- 2026-11 → 2026-12-17, v6.21.0 → v6.25.2: was "it writes `.qmd-last-refresh-done` at the end" — unconditionally, when the block ran only for an index refresh.
 
 ## A background child of a hook must let go of stdout
 
@@ -327,7 +334,7 @@ src: bin/recall.sh#_bre @ 2f32af5
 ## What live compactions showed: busy sessions are handed back at once, idle ones on resume
 
 confidence: verified (the three observations; the resume hand-back under test) · inferred (why the idle case differs; the resume hand-back on a real idle compaction)
-src: hooks/pre-compact.sh#snapshot=ok @ eae679d, hooks/session-start.sh#_inject_reason @ eae679d
+src: hooks/pre-compact.sh#snapshot=ok @ eae679d, hooks/session-start.sh#_inject_reason @ b74436f
 
 Three real compactions on v6.23.x, read from `hook-diag.jsonl` and the session transcripts.
 
@@ -450,3 +457,10 @@ confidence: verified
 src: bin/transcript-export.sh#convert_with_python3 @ d9e1cc2
 
 `open(dst, "w", encoding="utf-8")` is text mode: on Windows every `\n` leaves as `\r\n`. The export cut its body to the byte cap and then wrote it this way, so a capped file was larger than the cap by its number of lines, and every export had CRLF line ends. Nothing complained — markdown reads the same. A file whose size or bytes matter is opened with `newline="\n"` (or in binary); the same holds for every python heredoc in this repo that writes a file another script measures or greps.
+
+## The date of a session file is not when the session last spoke
+
+confidence: verified
+src: bin/transcript-export.sh#_last_entry @ b74436f
+
+Claude Code appends bookkeeping lines to a session's `.jsonl` after the session is over — cost totals, the title, the mode, the last prompt — and they carry no `timestamp`. It does this for sessions of any age, many files on the same day, so `mtime` says "changed today" for a conversation that ended months ago. The export took `find -mtime` for the session's age and exported them all into a window meant for the last 30 days. The age of a session is its newest `"timestamp"` — the newest in the file's tail, not the last one: a tool result can carry a timestamp of its own. The file's date decides only when there is none to read. The same trap waits for anything else that sorts or expires sessions by file date.
