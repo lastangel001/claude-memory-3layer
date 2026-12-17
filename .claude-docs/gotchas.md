@@ -409,3 +409,23 @@ confidence: verified
 src: bin/lib/slug.sh#_resolve_project_file @ 13bd2fa
 
 `_resolve_project_file` built the path-keyed location from `$project_dir`, which only `_resolve_project` sets. A caller that had resolved the project in a subshell (`x=$(…)`) got `/memory/project.md` and the wrong answer, silently. The function now resolves the project itself when `project_dir` is empty. A sourced function either takes what it needs as arguments or checks that it is there.
+
+## `${#var}` in a hook counts bytes — a cap "in characters" halves for Cyrillic
+
+confidence: verified
+src: bin/lib/slug.sh#_char_len, hooks/session-start.sh#_BRIEF_MAX @ de852db
+
+**Symptom:** a Brief well under the documented 3,000 characters was close to the cap, and the "over the cap" message gave a size nobody could reproduce in an editor. Only on Windows, only for non-ASCII notes.
+
+**Cause:** Claude Code starts a hook there with `LANG` and `LC_ALL` empty, bash runs under `C`, and `${#var}` is then a byte count: two per Cyrillic letter, three per CJK character. The tests passed because every fixture was ASCII. The real limit this guards (10,000 characters of hook context) is in characters, so byte counting was safe and wasteful — and wrong against the number the user is told.
+
+**Fix (v6.25.1):** `_char_len` — `local LC_ALL=C`, delete the bytes `0x80-0xBF` with a pattern substitution, take `${#…}` of the rest. One byte is left per character under any locale, with no external process. Do **not** fix it by exporting a UTF-8 locale in the hook: `C.UTF-8` is missing on macOS, MSYS counts a character outside the BMP as two, and `grep -P`, `sort` and `awk` ranges elsewhere in the hook change behaviour with it.
+
+**Lesson:** a size the user is told in characters is measured with `_char_len`, never with `${#var}`; and a test for any cap needs a non-ASCII fixture run under `LC_ALL=C`. `awk`'s `length()` and `substr()` have the same problem (still there for the 240-character Timeline cut and the snapshot budget — see IDEAS.md).
+
+## "The latest lines" of a file are not its last lines
+
+confidence: verified
+src: bin/lib/slug.sh#_project_timeline_latest @ de852db
+
+`tail -n 5` of the Timeline section was "the latest five" only for a file that is appended to. The protocol says "append", but files older than that rule grow from the top, and a file edited by several sessions is in no order at all — the hook then showed the oldest entries as the latest, with nothing to notice it by. When order matters and the lines carry their own key (here the date they start with), sort by the key instead of trusting the position.

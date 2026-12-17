@@ -16,7 +16,7 @@ Applies to both `<repo>/.claude-docs/` (L1b) and `~/.claude/projects/<slug>/memo
 
 ## The Brief of project.md
 
-The SessionStart hook does not load `project.md` whole. It inlines the `## Brief` section (up to the next `##` heading; hard cap 3000 characters) and the last five `## Timeline` lines; everything else is read on demand or found by `/recall`.
+The SessionStart hook does not load `project.md` whole. It inlines the `## Brief` section (up to the next `##` heading; hard cap 3000 characters — characters, not bytes) and the five latest `## Timeline` lines, picked by the date each starts with (`- YYYY-MM-DD: …`), so the section may be appended to or grow from the top; everything else is read on demand or found by `/recall`.
 
 - Put in the Brief what **every** session needs: what the project is, where it runs, how it ships, what is off limits, the one gotcha that bites most often. Details stay in their own sections.
 - A Brief over the cap is not inlined — the hook tells the agent to read the file and trim. `vault-doctor.sh` flags it, and flags a `project.md` over 8 KB that has no Brief at all.

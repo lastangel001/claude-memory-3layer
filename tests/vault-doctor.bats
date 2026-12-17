@@ -241,3 +241,15 @@ gotcha_with() {  # $1 = the src: line
   [[ "$output" == *"none missing"* ]]
   [[ "$output" == *"No secrets found"* ]]
 }
+
+@test "vault-doctor measures a Brief in characters: Cyrillic under the cap is not flagged" {
+  mkdir -p "$TEST_HOME/projects/C--dev-cyr/memory" "$TEST_HOME/projects/C--dev-cyrfat/memory"
+  { printf '## Brief\n'; for i in $(seq 100 164); do printf 'строка номер %s: что нужно знать сразу\n' "$i"; done; } \
+    > "$TEST_HOME/projects/C--dev-cyr/memory/project.md"
+  { printf '## Brief\n'; for i in $(seq 100 179); do printf 'строка номер %s: что нужно знать сразу\n' "$i"; done; } \
+    > "$TEST_HOME/projects/C--dev-cyrfat/memory/project.md"
+  [ "$(wc -c < "$TEST_HOME/projects/C--dev-cyr/memory/project.md")" -gt 4000 ]
+  run env LC_ALL=C CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh"
+  [[ "$output" != *"C--dev-cyr: Brief is"* ]]
+  [[ "$output" == *"C--dev-cyrfat: Brief is 3199 chars (cap 3000)"* ]]
+}

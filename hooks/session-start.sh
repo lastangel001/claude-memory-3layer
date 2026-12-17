@@ -266,8 +266,10 @@ fi
 # The protocol used to have the agent read project.md whole at every start; its
 # size limit was advice, and a long-running project outgrows advice. A project
 # file with a "Brief" section (`# Brief` or `## Brief`, up to the next heading
-# of the same or a higher level) is loaded as that section plus the last
+# of the same or a higher level) is loaded as that section plus the latest
 # Timeline lines — the rest is read on demand. No Brief: read whole, as before.
+# Every size here is in CHARACTERS (_char_len): the hook runs under a byte
+# locale on Windows, where `${#var}` would halve each cap for Cyrillic text.
 _BRIEF_MAX=3000
 brief_block=""
 _brief_note=""
@@ -276,12 +278,13 @@ project_step_brief=""
 if [[ -f "$project_file" ]]; then
   _brief=$(_project_brief "$project_file" | _ctrl_clean || true)
   while [[ "$_brief" == $'\n'* ]]; do _brief="${_brief#$'\n'}"; done
-  if [[ -n "$_brief" && ${#_brief} -le $_BRIEF_MAX ]]; then
-    _tl=$(tr -d '\r' < "$project_file" 2>/dev/null | awk '
-      /^## Timeline/ { on = 1; next }
-      on && /^##? / { exit }
-      on && /^[[:space:]]*-[[:space:]]/ { if (length($0) > 240) $0 = substr($0, 1, 240) " [...]"; print }' \
-      | tail -n 5 | _ctrl_clean || true)
+  _brief_len=$(_char_len "$_brief")
+  if [[ -n "$_brief" && $_brief_len -le $_BRIEF_MAX ]]; then
+    # The five latest by DATE (the file may grow from the top or from the
+    # bottom), under `# Timeline` or `## Timeline` — see _project_timeline_latest.
+    _tl=$(_project_timeline_latest "$project_file" 5 \
+      | awk '{ if (length($0) > 240) $0 = substr($0, 1, 240) " [...]"; print }' \
+      | _ctrl_clean || true)
     _tag_close='</memory-record>'
     _tag_safe='</memory-record >'
     _brief=${_brief//"$_tag_close"/$_tag_safe}
@@ -290,7 +293,7 @@ if [[ -f "$project_file" ]]; then
     project_step_brief='3. project.md: its Brief is inlined below — do NOT read the whole file now. Open it, or use /recall, when the task needs more.'
     _brief_note="brief=yes"
   elif [[ -n "$_brief" ]]; then
-    project_step='3. Read the project.md above. Its Brief section is '"${#_brief}"' chars — over the '"${_BRIEF_MAX}"'-char cap, so it was not inlined. When you next edit the file, trim the Brief to what every session needs.'
+    project_step='3. Read the project.md above. Its Brief section is '"${_brief_len}"' chars — over the '"${_BRIEF_MAX}"'-char cap, so it was not inlined. When you next edit the file, trim the Brief to what every session needs.'
     _brief_note="brief=over-cap"
     _degrade "brief-over-cap"
   else
@@ -572,12 +575,13 @@ if [[ -n "$_inject_reason" ]]; then
   _tag_close='</memory-record>'
   _tag_safe='</memory-record >'
   _part_sess=""
-  if [[ -n "$_sess" && ${#_sess} -le $_RECORD_MAX_SESSION ]]; then
+  _sess_len=$(_char_len "$_sess")
+  if [[ -n "$_sess" && $_sess_len -le $_RECORD_MAX_SESSION ]]; then
     _part_sess=$'\n## SESSION.md (current content — no need to read the file again to load state)\n'"${_sess}"
     _part_sess=${_part_sess//"$_tag_close"/$_tag_safe}
     _inject_note="inject=session"
   elif [[ -n "$_sess" ]]; then
-    _part_sess=$'\n## SESSION.md is too large to inline ('"${#_sess}"$' chars) — READ IT NOW at the path given above, before your next action.'
+    _part_sess=$'\n## SESSION.md is too large to inline ('"${_sess_len}"$' chars) — READ IT NOW at the path given above, before your next action.'
     _inject_note="inject=too-large"
   fi
   _part_snap=""
@@ -604,15 +608,21 @@ read_instead=$'\n\nPOST-COMPACTION: SESSION.md and the pre-compaction snapshot c
 # summary already carries the gist of recent turns), SESSION.md last.
 _base_used="$full_base"
 _tail_used=""
+# In characters, like the cap itself (Claude Code cuts the context at 10,000
+# characters, not bytes): measured in bytes, Cyrillic notes lose half the room.
+_len_base=$(_char_len "$full_base")
+_len_base_brief=$(_char_len "$full_base_brief")
+_len_record=$(_char_len "$record_block")
+_len_record_lean=$(_char_len "$record_block_lean")
 if [[ -n "$record_block" ]]; then
-  if [[ -n "$full_base_brief" && $(( ${#full_base_brief} + ${#record_block} )) -le $_CONTEXT_CAP ]]; then
+  if [[ -n "$full_base_brief" && $(( _len_base_brief + _len_record )) -le $_CONTEXT_CAP ]]; then
     _base_used="$full_base_brief"; _tail_used="$record_block"
     [[ -n "$_part_snap" ]] && _inject_note="${_inject_note}${_inject_note:+ }snapshot=yes"
-  elif [[ $(( ${#full_base} + ${#record_block} )) -le $_CONTEXT_CAP ]]; then
+  elif [[ $(( _len_base + _len_record )) -le $_CONTEXT_CAP ]]; then
     _tail_used="$record_block"
     [[ -n "$_part_snap" ]] && _inject_note="${_inject_note}${_inject_note:+ }snapshot=yes"
     [[ -n "$full_base_brief" ]] && _brief_note="brief=shed"
-  elif [[ -n "$record_block_lean" && $(( ${#full_base} + ${#record_block_lean} )) -le $_CONTEXT_CAP ]]; then
+  elif [[ -n "$record_block_lean" && $(( _len_base + _len_record_lean )) -le $_CONTEXT_CAP ]]; then
     record_block="$record_block_lean"
     _tail_used="$record_block"
     _inject_note="${_inject_note}${_inject_note:+ }snapshot=dropped"
@@ -626,7 +636,7 @@ if [[ -n "$record_block" ]]; then
     [[ -n "$full_base_brief" ]] && _brief_note="brief=shed"
   fi
 elif [[ -n "$full_base_brief" ]]; then
-  if [[ ${#full_base_brief} -le $_CONTEXT_CAP ]]; then
+  if [[ $_len_base_brief -le $_CONTEXT_CAP ]]; then
     _base_used="$full_base_brief"
   else
     _brief_note="brief=shed"
