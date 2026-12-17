@@ -202,3 +202,18 @@ make_dated_jsonl() {  # $1 = session name, $2 = timestamp of its only message, $
   [ "$status" -eq 0 ]
   grep -q "RECENT-WITH-OLD-PAYLOAD" "$PROJ_DIR/memory/raw/transcripts/mix-1.md"
 }
+
+# --- completion stamp (v6.26.0) ---
+
+@test "a finished export leaves a completion stamp; a switched-off one leaves none" {
+  make_jsonl
+  run run_export
+  [ "$status" -eq 0 ]
+  stamp="$PROJ_DIR/memory/raw/transcripts/.last-export-done"
+  [[ "$(cat "$stamp")" =~ ^[0-9]+$ ]]
+  rm -f "$stamp"
+  touch "$TEST_CLAUDE_HOME/.transcript-export-disabled"
+  run run_export
+  [ "$status" -eq 0 ]
+  [ ! -e "$stamp" ]
+}

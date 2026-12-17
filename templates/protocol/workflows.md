@@ -27,7 +27,7 @@ If you're working in a side worktree or another chat is touching the same projec
 When the user says "task done" / "done" / "wrap it up" **without** "remember":
 
 1. Append one line `- YYYY-MM-DD: <task> — <outcome>` under `## Timeline` in `project.md` (create the section, or the file from the fallback template, if absent). One line only — this is a pointer trail, not a journal.
-2. Rewrite SESSION.md to the empty template, preserving only `# Goal: (none — last task: <X>)`.
+2. Rewrite SESSION.md to the empty template, preserving only `# Goal: (none — last task: <X>)` and, under `# Carried over`, the open questions and follow-ups that outlive the task (one line each; a question the task answered is not carried).
 3. Set `status: done` in the YAML frontmatter.
 4. Do **not** auto-promote anything else.
 

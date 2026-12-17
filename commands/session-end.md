@@ -47,6 +47,9 @@ Rules while promoting:
   edits, let the user approve, since they get committed with the code.
 - Pure working-state (last action, next step, transient blockers) is **not**
   promoted — it dies with the task.
+- **An open question or a follow-up that outlives the task is neither promoted
+  nor dropped.** It goes under `# Carried over` in the closed template (Step 4),
+  one line each, as it was asked. A question the task answered is not carried.
 - **A line that ends in `[user YYYY-MM-DD]` is the user's.** Do not remove,
   reword or archive it at wrap-up. A fact you promote now because the user said
   "remember" gets the marker with today's date.
@@ -104,6 +107,9 @@ tags: [memory/l2, session]
 - last action: task closed via /session-end
 - next: (await next task)
 
+# Carried over
+<open questions and follow-ups that outlive the task, one line each; "(nothing)" when there are none>
+
 # Decisions
 # File map
 # Open questions
@@ -113,6 +119,11 @@ tags: [memory/l2, session]
 ```
 
 The closed template carries no `task:` line — the task it named is over.
+
+`# Carried over` is the one section that survives the wipe. When the next task
+starts in this project, read it first: a line that belongs to the new task moves
+to its `# Open questions`, a line that no longer matters is dropped with a word
+to the user, the rest stays where it is.
 
 Do **not** delete SESSION.md — a blank template is the resting state; deleting it
 loses the `cwd:` anchor that drives CWD-mismatch detection.

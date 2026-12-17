@@ -220,3 +220,42 @@ JSEOF
   run env CLAUDE_HOME="$TEST_HOME" CLAUDE_MEMORY_GUARD=off bash "$REPO_ROOT/bin/doctor.sh"
   [[ "$output" == *"CLAUDE_MEMORY_GUARD=off"* ]]
 }
+
+# --- transcript export completion (v6.26.0) ---
+
+mk_export_kick() {  # $1 = slug, $2 = kick-off, seconds ago, $3 = completion, seconds ago (empty: none)
+  local d="$TEST_HOME/projects/$1/memory/raw/transcripts" now
+  now=$(date +%s)
+  mkdir -p "$d"
+  # the installed script is older than the kick-off: this version wrote it
+  touch -d "2 hours ago" "$TEST_HOME/bin/transcript-export.sh" 2>/dev/null \
+    || touch -t 200001010000 "$TEST_HOME/bin/transcript-export.sh"
+  echo $((now - $2)) > "$d/.last-export"
+  [[ -n "${3:-}" ]] && echo $((now - $3)) > "$d/.last-export-done"
+  return 0
+}
+
+@test "doctor: a transcript export that was kicked off and did not finish is flagged" {
+  mk_export_kick "C--tx-dead" 3600
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/doctor.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"C--tx-dead: transcript export was kicked off"*"did not finish"* ]]
+}
+
+@test "doctor: a transcript export that finished is reported as healthy" {
+  mk_export_kick "C--tx-ok" 3600 3590
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/doctor.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Export completes (1 project(s)"* ]]
+  [[ "$output" != *"did not finish"* ]]
+}
+
+@test "doctor: a kick-off it cannot judge is not flagged — minutes old, or older than the script" {
+  mk_export_kick "C--tx-running" 60
+  mk_export_kick "C--tx-before-upgrade" 86400
+  touch -d "3 hours ago" "$TEST_HOME/projects/C--tx-before-upgrade/memory/raw/transcripts/.last-export" 2>/dev/null \
+    || touch -t 199912310000 "$TEST_HOME/projects/C--tx-before-upgrade/memory/raw/transcripts/.last-export"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/doctor.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"did not finish"* ]]
+}

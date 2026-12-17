@@ -22,6 +22,9 @@
 #   its END — the latest turns are what a search after a compaction is for —
 #   starting at a message boundary, under a line that says the start is left out.
 #
+# Health: a run that reaches its end writes .last-export-done next to the
+#   exports; doctor.sh compares it with SessionStart's kick-off marker.
+#
 # Usage: transcript-export.sh [slug]   (default: slug computed from $PWD)
 
 set -euo pipefail
@@ -251,4 +254,10 @@ done
 find "$out_dir" -name '*.md' -mtime "+$KEEP_DAYS" -delete 2>/dev/null || true
 
 [[ $exported -gt 0 ]] && log "exported $exported transcript(s) for $slug"
+
+# Completion stamp. SessionStart writes .last-export when it KICKS this script
+# off in the background; doctor.sh compares the two to tell "the export ran to
+# its end" from "it was started and died" (no interpreter, killed, a crash).
+# Every early exit above leaves no stamp on purpose.
+date +%s > "$out_dir/.last-export-done" 2>/dev/null || true
 exit 0

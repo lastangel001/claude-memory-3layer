@@ -56,7 +56,7 @@ All five fail open: `set -euo pipefail` + an ERR trap that logs and exits 0 with
 - `projects/git-<host>--<owner>--<repo>/memory/project.md` — project notes keyed by the git remote; `memory/.project-aliases` — `old-key new-key` lines written by `rekey.sh --from`. Sidecars `.IDENTITY.md.user-lines` / `.project.md.user-lines` sit next to the file they describe.
 - `debug/hook-trace.log` (free text) and `debug/hook-diag.jsonl` (structured) — both rotated to 2000 lines once a day by SessionStart. `debug/turns/` — per-session request counters and start markers, cleared after 7 days by the same rotation.
 - `.memory-version`, `.memory-source` — written by `install.sh`, read by `update.sh` and the version nudge.
-- Markers: `.qmd-last-refresh` (refresh kicked), `.qmd-last-refresh-done` (refresh finished), `.version-check`; per project `memory/raw/transcripts/.last-export` (export kicked). Logs: `logs/qmd-refresh.log`, `logs/recall-misses.log`. Flags: `.session-compress-disabled`, `.transcript-export-disabled`.
+- Markers: `.qmd-last-refresh` (refresh kicked), `.qmd-last-refresh-done` (refresh finished), `.version-check`; per project `memory/raw/transcripts/.last-export` (export kicked) and `.last-export-done` (export reached its end). Logs: `logs/qmd-refresh.log`, `logs/recall-misses.log`. Flags: `.session-compress-disabled`, `.transcript-export-disabled`.
 
 ## Health tooling
 

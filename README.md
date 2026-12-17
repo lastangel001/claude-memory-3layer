@@ -170,7 +170,7 @@ A closed-book retrieval check. `.claude-docs/eval-questions.md` holds canned que
 
 ### `/session-end` — distil & close a task
 
-Enforces the wrap-up ritual so high-signal work isn't lost at the next compact: promotes SESSION.md's durable facts to their permanent layer (gotchas / architecture / conventions / `CLAUDE.md` / IDENTITY / project.md — in-repo beats account-local), appends one `## Timeline` line to `project.md`, confirms what was promoted, then wipes SESSION.md to a clean template (keeping the `cwd:` anchor). Never commits — repo edits are proposed for you to review.
+Enforces the wrap-up ritual so high-signal work isn't lost at the next compact: promotes SESSION.md's durable facts to their permanent layer (gotchas / architecture / conventions / `CLAUDE.md` / IDENTITY / project.md — in-repo beats account-local), appends one `## Timeline` line to `project.md`, confirms what was promoted, then wipes SESSION.md to a clean template (keeping the `cwd:` anchor, and under `# Carried over` the open questions that outlive the task). Never commits — repo edits are proposed for you to review.
 
 ### `/memstat [--watch|--refresh]` — status of the memory subsystem
 
@@ -191,7 +191,7 @@ claude mcp add --scope user memory-recall -- node ~/.claude/bin/mcp-recall.mjs
 
 ### Health & maintenance
 
-- **`bin/doctor.sh`** — checks the *install*: hook files + syntax, `settings.json` validity, duplicate/registered hooks, CRLF contamination, a dynamic self-test that runs the installed hooks in a throwaway home, optional tools, and the active JSON parser.
+- **`bin/doctor.sh`** — checks the *install*: hook files + syntax, `settings.json` validity, duplicate/registered hooks, CRLF contamination, a dynamic self-test that runs the installed hooks in a throwaway home, optional tools, the active JSON parser, and whether the background index refresh and each project's transcript export run to their end.
 - **`bin/vault-doctor.sh`** — checks the *content*: IDENTITY.md over its 25-line cap, oversize/stale SESSION.md files, a session whose project folder is no longer there, transcript exports over the per-file cap or past their retention window, and (inside a repo) `.claude-docs/` missing frontmatter, orphaned docs, broken links. `--fix` wipes stale sessions to a clean template and removes transcript exports past the window. `--stale-days N` tunes the threshold. Also checks **citations**: a fact may carry `src: path#symbol @ <sha>`, and the doctor warns when the file or symbol is gone or the file changed in 5+ commits since — staleness measured in commits, not days; a flag means re-verify, never delete. And an **L1a diet** check: a `CLAUDE.md` over 200 lines, or one repeating long lines of the README, is flagged — it loads into every session.
   Since v6.25.0 it also checks `project.md` files (a Brief over its 3,000-character cap — characters, not bytes, since v6.25.1 —, a file over 8 KB with no Brief, notes still keyed by path in a repository that has a remote), the lines the user asked to keep, and secrets in memory files.
 - **`bin/user-lines.sh`** — a line saved on the user's request ends in `[user YYYY-MM-DD]`. The script records every such line of `IDENTITY.md` and each `project.md` in a sidecar next to the file and reports one that has disappeared or been reworded, until it is put back or `--accept <file>` takes the change. SessionStart runs the same check.

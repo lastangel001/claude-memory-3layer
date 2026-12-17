@@ -113,6 +113,8 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] The transcript window is measured from a session's last entry, not from the date of its file (v6.25.3)
 - [x] A hook with a library missing leaves through its fallback instead of exit 1 with no output (v6.25.4)
 - [x] `vault-doctor.sh` reports a session whose project folder is not there — memory nothing loads any more (v6.25.4)
+- [x] A closed session keeps the open questions that outlive its task, under `# Carried over` (v6.26.0)
+- [x] The transcript export writes a completion stamp, and `doctor.sh` flags a project whose export was kicked off and did not finish (v6.26.0)
 
 ---
 
@@ -154,11 +156,29 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 
 shellcheck is CI-only, so a lint warning costs a push and a red run: twice now it was `SC2154` on a variable set by a sourced library, and each time the tests never ran on that job. `.githooks/pre-commit` could run it when it is on PATH and say plainly when it is not, and INSTALL.md could name the one-line install per platform. Blocked on nothing but a decision whether a dev dependency is worth documenting for a repo whose users need none.
 
-#### L/S — the transcript export has a kick-off marker and no completion check
+#### M/S — The write guard asks before a line the user asked to keep is removed
 
-**What:** since v6.25.2 SessionStart writes `memory/raw/transcripts/.last-export` before it starts the export in the background. Whether the export finished is recorded only as `SessionStartBg … export=rcN` in `hook-diag.jsonl`; `doctor.sh` compares kick-off with completion for the index refresh and not for the export.
-**Why:** this is the shape of the v6.21.0 gotcha ("a started marker proves nothing"): an export that dies every time would look healthy from the marker. Today the count of session files against exports is the only way to see it — which is how the v6.25.2 defect was found.
-**How:** have `transcript-export.sh` write a completion stamp next to the marker, or let `doctor.sh` read the last `export=rcN` per project from the journal; warn on a kick-off with no completion.
+**What:** a line that ends in `[user YYYY-MM-DD]` is watched after the fact: the sidecar comparison reports one that disappeared. The PreToolUse guard could ask at the edit instead — an `Edit` / `MultiEdit` whose replaced text touches such a line and whose new text no longer holds it, a `Write` whose content lacks it — with `permissionDecision: "ask"`. The same for a shell command that overwrites `project.md` or `IDENTITY.md` (a single `>`, `tee` without `-a`, `Set-Content`, `Out-File`, `sed -i`); an append (`>>`, `Add-Content`, `tee -a`) passes, and `>&` is not a write to the file.
+**Why:** the report comes when the line is already gone and has to be restored from a backup or from memory. A package built on 6.25.0 moved this check in front of the edit, and a review of it found the shell-command case.
+**How:** the guard already reads the target path and, with a JSON parser, the new text; it needs the current file's marked lines and the replaced text. No parser → keep today's behaviour (report after the fact). Tests: an edit that drops the line asks, one that keeps it passes, an append command passes, an overwrite asks.
+
+#### M/S — Passwords the secret patterns do not see
+
+**What:** `assigned-secret` wants 20 or more characters from letters, digits and `+_=-` after the keyword, so a database password of ten characters with a `!` or `#` in it passes — checked: a made-up value after `PGPASSWORD=` is not flagged. Add a `password` kind: after `password`, `passwd` or a name that ends in `_pwd`, eight or more characters, special characters included; a value that starts with `$`, `%`, `<` or `{` is a reference to a variable, not a password. Also worth a look in the same pass: the newer GitLab token prefixes, and `LC_ALL=C grep -a` so the scan does not depend on the locale or stop at a stray byte.
+**Why:** the guard promises that a secret nobody marked does not reach a memory file; short passwords are the commonest kind in notes about a stand or a database.
+**How:** one more pattern in `bin/lib/secret-patterns.sh`, decided in bash like the existing kind; every new or loosened pattern gets a test for a made-up hit and one for a look-alike that must pass (a variable reference such as `${NAME}`, a word with no digit, a call like `Field(min_length=8)`, a path). One trap, met in the package that has this kind: the keyword is matched without regard to case, the filter "the value looks like a variable name" must not be — with `nocasematch` still on, a mixed-case password is taken for a name and passes. `_secret_scan_stream` switches it off before the filter today; the new kind must sit after that line, with a test on a mixed-case made-up value.
+
+#### L/S — The write guard refuses a command that only reads a memory file
+
+**What:** for `Bash` / `PowerShell` the guard scans the whole event as soon as a memory file is named anywhere in it. Checked: a command that counts lines in `SESSION.md` and, further on, echoes a token-shaped string to something else is refused. Scan only when the command writes to such a path — a redirect, `tee`, `Set-Content` / `Add-Content` / `Out-File`, `sed -i`.
+**Why:** a refusal with no write behind it teaches people to switch the guard off. This narrows what the parked item "The write guard sees the command, not what the command does" describes; it does not solve it.
+**How:** one `grep -E` for "a write operator followed by a memory path" before the scan; reading and searching pass untouched.
+
+#### L/S — The write guard lets a `Write` through when its path carries a `\uXXXX` escape
+
+**What:** `_json_path_field` returns nothing for a path with a `\uXXXX` escape (it cannot decode one in bash), and the guard reads "no path" as "not a memory file" and leaves. Checked: the same `Write` of a token-shaped string is refused with the folder name in plain letters or in raw non-Latin letters, and passes when one letter of the folder name is written as an escape.
+**Why:** Claude Code sends non-Latin paths as raw UTF-8 today, so this has not been seen in real use; but the guard fails open on an input it could not read, where failing closed costs nothing — the first gate has already found a memory file name in the event.
+**How:** an empty path for `Write` / `Edit` / `MultiEdit` goes on to the scan instead of `exit 0`. One test with an escaped path.
 
 #### L/S — a fresh transcript export waits for the index; `.claude-private` is read from the current directory
 
@@ -188,7 +208,7 @@ On a machine with jq but neither python3 nor node, an upgrade keeps an old PostT
 
 #### L/S — The write guard sees the command, not what the command does
 
-The PreToolUse guard reads the text of a Bash / PowerShell command and the content of a `Write` / `Edit`. A value that only exists at run time — read from an environment variable, a file or another command's output and redirected into a memory file — never appears in that text, so it passes. So does a write made by a tool the matcher does not list (a notebook edit, a file tool of an MCP server). Closing the first needs a check *after* the write (PostToolUse scanning the changed memory file and saying so); closing the second needs the matcher widened per tool. `vault-doctor.sh` already catches both after the fact. Worth doing if a real leak shows up in a doctor run.
+The PreToolUse guard reads the text of a Bash / PowerShell command and the content of a `Write` / `Edit`. A value that only exists at run time — read from an environment variable, a file or another command's output and redirected into a memory file — never appears in that text, so it passes. So does a write made by a tool the matcher does not list (a notebook edit, a file tool of an MCP server). Closing the first needs a check *after* the write (PostToolUse scanning the changed memory file and saying so); closing the second needs the matcher widened per tool. `vault-doctor.sh` already catches both after the fact. Worth doing if a real leak shows up in a doctor run. Cheap part that needs no code: say in INSTALL.md what a guard that reads the command text does not see — a `cd` followed by a relative path, a path held in a variable, a write made by `python` or `perl -i`, `truncate`, `cp` / `mv` over the file — so nobody takes it for protection against intent.
 
 #### L/S — Move path-keyed notes to the remote key without being asked
 
