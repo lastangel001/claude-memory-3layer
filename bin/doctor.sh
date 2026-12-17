@@ -414,6 +414,39 @@ fi
 say ""
 
 # ─────────────────────────────────────────────
+# 4d-2. Transcript export completion
+# ─────────────────────────────────────────────
+# The same pair, per project: SessionStart writes memory/raw/transcripts/
+# .last-export when it KICKS the export, transcript-export.sh writes
+# .last-export-done when it reaches its end. A kick-off older than the installed
+# script says nothing — that version of the script may have written no stamp —
+# and one from the last few minutes may still be running.
+say "Transcript export:"
+_tx_script="$CLAUDE_HOME/bin/transcript-export.sh"
+_tx_now=$(date +%s)
+_tx_seen=0; _tx_bad=0
+for _tx_m in "$CLAUDE_HOME/projects"/*/memory/raw/transcripts/.last-export; do
+  [[ -f "$_tx_m" ]] || continue
+  [[ "$_tx_m" -nt "$_tx_script" ]] || continue
+  _tx_k=$(cat "$_tx_m" 2>/dev/null || echo "")
+  _tx_d=$(cat "${_tx_m}-done" 2>/dev/null || echo "")
+  [[ "$_tx_k" =~ ^[0-9]+$ ]] || continue
+  [[ "$_tx_d" =~ ^[0-9]+$ ]] || _tx_d=0
+  _tx_seen=$((_tx_seen + 1))
+  if [[ $_tx_d -lt $_tx_k && $((_tx_now - _tx_k)) -gt 600 ]]; then
+    _tx_bad=$((_tx_bad + 1))
+    _tx_p="${_tx_m%/memory/raw/transcripts/.last-export}"; _tx_p="${_tx_p##*/}"
+    warn "$_tx_p: transcript export was kicked off $(( (_tx_now - _tx_k) / 60 ))m ago and did not finish — see ~/.claude/logs/qmd-refresh.log and debug/hook-trace.log (no working python3/node?); run: bash ~/.claude/bin/transcript-export.sh $_tx_p"
+  fi
+done
+if [[ $_tx_seen -eq 0 ]]; then
+  ok "No export kicked since this version was installed (runs on a session start, at most every 15 min per project)"
+elif [[ $_tx_bad -eq 0 ]]; then
+  ok "Export completes ($_tx_seen project(s) kicked since install)"
+fi
+say ""
+
+# ─────────────────────────────────────────────
 # 4e. Native auto memory
 # ─────────────────────────────────────────────
 say "Native auto memory (Claude Code built-in):"

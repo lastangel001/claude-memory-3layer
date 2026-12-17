@@ -113,6 +113,8 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] The transcript window is measured from a session's last entry, not from the date of its file (v6.25.3)
 - [x] A hook with a library missing leaves through its fallback instead of exit 1 with no output (v6.25.4)
 - [x] `vault-doctor.sh` reports a session whose project folder is not there — memory nothing loads any more (v6.25.4)
+- [x] A closed session keeps the open questions that outlive its task, under `# Carried over` (v6.26.0)
+- [x] The transcript export writes a completion stamp, and `doctor.sh` flags a project whose export was kicked off and did not finish (v6.26.0)
 
 ---
 
@@ -153,12 +155,6 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 #### L/S — shellcheck in the local loop
 
 shellcheck is CI-only, so a lint warning costs a push and a red run: twice now it was `SC2154` on a variable set by a sourced library, and each time the tests never ran on that job. `.githooks/pre-commit` could run it when it is on PATH and say plainly when it is not, and INSTALL.md could name the one-line install per platform. Blocked on nothing but a decision whether a dev dependency is worth documenting for a repo whose users need none.
-
-#### L/S — the transcript export has a kick-off marker and no completion check
-
-**What:** since v6.25.2 SessionStart writes `memory/raw/transcripts/.last-export` before it starts the export in the background. Whether the export finished is recorded only as `SessionStartBg … export=rcN` in `hook-diag.jsonl`; `doctor.sh` compares kick-off with completion for the index refresh and not for the export.
-**Why:** this is the shape of the v6.21.0 gotcha ("a started marker proves nothing"): an export that dies every time would look healthy from the marker. Today the count of session files against exports is the only way to see it — which is how the v6.25.2 defect was found.
-**How:** have `transcript-export.sh` write a completion stamp next to the marker, or let `doctor.sh` read the last `export=rcN` per project from the journal; warn on a kick-off with no completion.
 
 #### L/S — a fresh transcript export waits for the index; `.claude-private` is read from the current directory
 
