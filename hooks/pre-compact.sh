@@ -24,14 +24,23 @@ echo "[$(date -Iseconds)] PreCompact fired (cwd=$PWD)" >> "$CLAUDE_HOME/debug/ho
 
 # ERR trap — still give the summarizer the essentials, as plain text.
 _hook_error() {
-  local rc=$1 lineno=$2
-  echo "[$(date -Iseconds)] PreCompact ERROR rc=${rc} line=${lineno}" \
+  local rc=$1 lineno=$2 why="${3:-}"
+  echo "[$(date -Iseconds)] PreCompact ERROR rc=${rc} line=${lineno}${why:+ ($why)}" \
     >> "$CLAUDE_HOME/debug/hook-trace.log" 2>/dev/null || :
-  declare -F _diag >/dev/null 2>&1 && _diag PreCompact failed "line=${lineno} rc=${rc}"
+  declare -F _diag >/dev/null 2>&1 && _diag PreCompact failed "line=${lineno} rc=${rc}${why:+ $why}"
   printf 'In the summary keep verbatim: the last user messages, exact paths and identifiers, decisions with their rationale, and the next planned step.\n'
   exit 0
 }
 trap '_hook_error $? "${BASH_LINENO[0]}"' ERR
+
+# A library that is not there. `source` of a missing file ends the script at
+# once under `set -e`, and bash does not run the ERR trap for it: the hook would
+# exit 1 with nothing on stdout. Check first, and leave through the same door as
+# every other failure.
+_require_lib() {
+  [[ -f "${CLAUDE_HOME}/bin/lib/$1" ]] \
+    || _hook_error 127 "${BASH_LINENO[0]}" "missing-lib=$1, re-run install.sh"
+}
 
 # Outcome journal (optional lib — a partial install must not break the hook).
 # shellcheck source=../bin/lib/diag.sh
@@ -44,6 +53,7 @@ if [[ ! -t 0 ]]; then
   IFS= read -r -d '' -t 3 _hook_input || true
 fi
 
+_require_lib slug.sh
 # shellcheck source=../bin/lib/slug.sh
 source "${CLAUDE_HOME}/bin/lib/slug.sh"
 _resolve_project "$_hook_input"

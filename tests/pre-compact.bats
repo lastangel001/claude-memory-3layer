@@ -295,3 +295,11 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"Memory-protocol requirements"* ]]
 }
+
+@test "a missing library still gives the summarizer the essentials, with exit 0" {
+  rm -f "$TEST_CLAUDE_HOME/bin/lib/slug.sh"
+  run_hook
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"In the summary keep verbatim"* ]]
+  grep -q 'missing-lib=slug.sh' "$TEST_CLAUDE_HOME/debug/hook-trace.log"
+}

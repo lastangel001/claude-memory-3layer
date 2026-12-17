@@ -94,6 +94,16 @@ say ""
 # ─────────────────────────────────────────────
 say "Session files ($CLAUDE_HOME/projects/*/memory/SESSION.md):"
 _any_session=0
+# Can this machine have the path at all? "/..." always; "C:/..." or "C:\..."
+# only under Git Bash / MSYS / Cygwin — on another system it is a path from
+# somewhere else, and "not found" would say nothing about the project.
+_vd_windows=0
+case "$(uname -s 2>/dev/null || echo unknown)" in MINGW*|MSYS*|CYGWIN*) _vd_windows=1 ;; esac
+_checkable_path() {
+  [[ "$1" == /* ]] && return 0
+  [[ $_vd_windows -eq 1 && "$1" =~ ^[A-Za-z]:[/\\] ]] && return 0
+  return 1
+}
 shopt -s nullglob
 for sf in "$CLAUDE_HOME/projects"/*/memory/SESSION.md; do
   _any_session=1
@@ -102,6 +112,14 @@ for sf in "$CLAUDE_HOME/projects"/*/memory/SESSION.md; do
   [[ -z "$bytes" ]] && bytes=0
   if [[ "$bytes" -gt "$SESSION_MAX_BYTES" ]]; then
     warn "$proj: SESSION.md ${bytes}B > ${SESSION_MAX_BYTES}B — prune (re-read on every compact)"
+  fi
+  # A session whose project folder is not there is loaded by nobody: no working
+  # directory resolves to this memory any more (a removed worktree, a deleted
+  # or moved project). Closed or not — the whole directory is what is orphaned.
+  # Reported only: what to keep from it is the user's call.
+  s_cwd=$(_fm_get "$sf" cwd)
+  if _checkable_path "$s_cwd" && [[ ! -d "$s_cwd" ]]; then
+    warn "$proj: project folder not found ($s_cwd) — if it was removed or moved, no session loads this memory any more; keep what is worth keeping, then remove the directory by hand"
   fi
   lu=$(_fm_get "$sf" last_updated)
   lu_epoch=0

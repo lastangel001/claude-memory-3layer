@@ -68,12 +68,68 @@ mk_session() {  # $1=slug  $2=last_updated  $3=extra-bytes
 @test "vault-doctor does not call a closed (status: done) session stale" {
   d="$TEST_HOME/projects/C--closed/memory"
   mkdir -p "$d"
-  printf -- '---\nlast_updated: %s\ncwd: C:/some/closed\nstatus: done\n---\n# Goal\n(none)\n' \
-    "$(iso_ago $((90*86400)))" > "$d/SESSION.md"
+  printf -- '---\nlast_updated: %s\ncwd: %s\nstatus: done\n---\n# Goal\n(none)\n' \
+    "$(iso_ago $((90*86400)))" "$WORK_DIR" > "$d/SESSION.md"
   run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh" --fix
   [ "$status" -eq 0 ]
   [[ "$output" != *"C--closed"* ]]
   ! ls "$d"/SESSION.md.bak-* >/dev/null 2>&1
+}
+
+# Claude Code's Write/Edit re-nests the header of a file in the memory folder
+# under `metadata:` (gotchas.md). The doctor must read the fields there too.
+mk_nested_session() {  # $1 = slug, $2 = last_updated, $3 = status, $4 = cwd (default: a path that is not there)
+  local d="$TEST_HOME/projects/$1/memory"
+  mkdir -p "$d"
+  printf -- '---\nname: ""\nmetadata:\n  node_type: memory\n  last_updated: %s\n  cwd: %s\n  status: %s\n  tags:\n    - memory/l2\n    - session\n  originSessionId: 0000\n  modified: 2026-01-01T00:00:00.000Z\n---\n\n# Goal\nnested\n' \
+    "$2" "${4:-C:/some/$1}" "$3" > "$d/SESSION.md"
+  echo "$d/SESSION.md"
+}
+
+@test "vault-doctor reads a closed session whose header is nested under metadata:" {
+  sf="$(mk_nested_session "C--nested-closed" "$(iso_ago $((90*86400)))" done "$WORK_DIR")"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh" --fix
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"C--nested-closed"* ]]
+  ! ls "$sf".bak-* >/dev/null 2>&1
+}
+
+@test "vault-doctor --fix wipes a stale nested-header session and keeps its cwd" {
+  sf="$(mk_nested_session "C--nested-stale" "$(iso_ago $((90*86400)))" active)"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh" --fix
+  [ "$status" -eq 0 ]
+  grep -q 'wiped by vault-doctor' "$sf"
+  grep -q 'cwd: C:/some/C--nested-stale' "$sf"
+  ls "$sf".bak-* >/dev/null
+}
+
+# --- a session whose project folder is gone ---
+
+mk_cwd_session() {  # $1 = slug, $2 = cwd, $3 = status
+  local d="$TEST_HOME/projects/$1/memory"
+  mkdir -p "$d"
+  printf -- '---\nlast_updated: %s\ncwd: %s\nstatus: %s\n---\n# Goal\nx\n' "$(iso_ago 3600)" "$2" "$3" > "$d/SESSION.md"
+}
+
+@test "vault-doctor reports a session whose project folder is not there, closed or not" {
+  mk_cwd_session "C--gone-active" "$WORK_DIR/removed-worktree" active
+  mk_cwd_session "C--gone-closed" "$WORK_DIR/deleted-project" done
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh" --fix
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"C--gone-active: project folder not found"* ]]
+  [[ "$output" == *"C--gone-closed: project folder not found"* ]]
+  # reported, never removed: --fix leaves both files as they are
+  grep -q 'removed-worktree' "$TEST_HOME/projects/C--gone-active/memory/SESSION.md"
+  ! ls "$TEST_HOME/projects/C--gone-active/memory"/SESSION.md.bak-* >/dev/null 2>&1
+}
+
+@test "vault-doctor is quiet about a project folder that exists or a cwd it cannot check" {
+  mk_cwd_session "C--here" "$WORK_DIR" active
+  mk_cwd_session "C--unknown" "(unknown)" active
+  mk_cwd_session "C--relative" "some/relative/path" active
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"project folder not found"* ]]
 }
 
 @test "vault-doctor fails on a dead link in the repo CLAUDE.md doc index" {

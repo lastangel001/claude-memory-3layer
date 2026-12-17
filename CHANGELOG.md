@@ -1,5 +1,22 @@
 # Changelog
 
+## v6.25.4 — 2026-12-17 — hooks survive a missing library, and the doctor names memory with no project folder
+
+**Fixed**
+- **A hook with one library missing exited 1 with no output.** SessionStart, PreCompact and PostToolUse `source` files from `bin/lib/` and rely on their ERR trap to print the fallback and exit 0. Under `set -e` bash ends the script on a `source` of a file that is not there without running that trap, so a partial install — `slug.sh` or `validate-json.sh` missing — failed the hook outright. Each of the three checks the file first and leaves through the same handler as any other failure: SessionStart prints its fallback JSON and names the missing file, PreCompact still gives the summarizer the essentials, PostToolUse exits 0 in silence; the file is named in `hook-trace.log` and in the outcome journal. UserPromptSubmit and PreToolUse already checked.
+
+**Added**
+- **`vault-doctor.sh` reports a session whose project folder is not there.** A SESSION.md whose `cwd:` no longer exists is loaded by no session: nothing resolves to that memory directory any more (a removed worktree, a deleted or moved project). The doctor names it, closed sessions too. It only reports — `--fix` does not touch such a directory; what to keep from it is the user's call. A `C:/…` path is checked only under Git Bash / MSYS / Cygwin, and a `cwd:` that is not an absolute path is left alone.
+
+**Docs**
+- `.claude-docs/gotchas.md`: the entry on Claude Code re-nesting a memory file's header under `metadata:` now says what does it — the `Write` and `Edit` tools, at the call, for a markdown file inside a project's memory folder, with auto memory switched off too — as reproduced; the earlier attribution is kept as a History line. One new entry: a failed `source` under `set -e` leaves without running the ERR trap.
+
+**Tests**
+- 7 new (353 in all): each of the three hooks with a library removed; the doctor on a missing project folder (reported, not removed under `--fix`), on a folder that exists and on a `cwd:` it cannot check; the doctor reading a closed and a stale session whose header is nested under `metadata:`.
+
+**Upgrade note**
+- Nothing to run. `vault-doctor.sh` may show new warnings for memory of projects or worktrees that were removed long ago.
+
 ## v6.25.3 — 2026-12-17 — the transcript window is measured from a session's last entry
 
 **Fixed**

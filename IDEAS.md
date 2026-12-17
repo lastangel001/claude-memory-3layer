@@ -111,6 +111,8 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] Transcript export on its own per-project marker (it shared the machine-wide 6h qmd marker, so most projects were never exported); a session over the cap keeps its end (v6.25.2)
 - [x] `vault-doctor.sh` checks transcript exports per file — the cap and the retention window — and `--fix` removes exports past the window (v6.25.2)
 - [x] The transcript window is measured from a session's last entry, not from the date of its file (v6.25.3)
+- [x] A hook with a library missing leaves through its fallback instead of exit 1 with no output (v6.25.4)
+- [x] `vault-doctor.sh` reports a session whose project folder is not there — memory nothing loads any more (v6.25.4)
 
 ---
 

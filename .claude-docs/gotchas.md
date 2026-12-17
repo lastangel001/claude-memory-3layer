@@ -111,7 +111,9 @@ confidence: verified
 
 **Symptom:** doctor warns "SESSION.md missing cwd: field" even though you wrote `cwd:` into frontmatter; CWD mismatch detection silently dead.
 
-**Cause:** some Claude Code versions rewrite files under `~/.claude/projects/*/memory/` — frontmatter becomes:
+**What does it** (confidence: verified, reproduced 2026-12-17): Claude Code's own `Write` and `Edit` tools, at the moment of the call, for a markdown file inside `~/.claude/projects/<slug>/memory/`. The same content written with `Write` to another folder keeps its header, and so does a file written through the shell (a heredoc, a script). It happens with `"autoMemoryEnabled": false` too. Besides nesting the fields it adds `originSessionId` and `modified`, and turns an inline list (`tags: [a, b]`) into a block list. A memory tree therefore holds both header shapes side by side, depending on how each file was last written — neither is damage.
+
+**Cause:** Claude Code rewrites files under `~/.claude/projects/*/memory/` — frontmatter becomes:
 ```yaml
 ---
 name: ""
@@ -126,7 +128,10 @@ Fields get indented under `metadata:`, so anchored patterns (`grep '^cwd:'`, `se
 
 **Fix (v6.15.0):** all frontmatter field lookups in `session-start.sh` / `doctor.sh` allow leading whitespace: `^[[:space:]]*cwd:`.
 
-**Lesson:** never anchor frontmatter-field regexes to line start in files Claude Code itself may rewrite. Match `^[[:space:]]*field:`.
+**Lesson:** never anchor frontmatter-field regexes to line start in files Claude Code itself may rewrite. Match `^[[:space:]]*field:`. Never read an inline list from such a header either.
+
+### History
+- v6.15.0 → v6.25.3: the rewrite was put down to a "memory indexer" in "some Claude Code versions", with no reproduction.
 
 **Canonical answer (v6.17.0 audit — kills the bug class):** exactly two scripts read frontmatter *scalars* from indexer-rewritable files, and both use the leading-whitespace form:
 - `session-start.sh` — `cwd:` (sed, whitespace-tolerant) + `last_updated:` (unanchored grep).
@@ -464,3 +469,10 @@ confidence: verified
 src: bin/transcript-export.sh#_last_entry @ b74436f
 
 Claude Code appends bookkeeping lines to a session's `.jsonl` after the session is over — cost totals, the title, the mode, the last prompt — and they carry no `timestamp`. It does this for sessions of any age, many files on the same day, so `mtime` says "changed today" for a conversation that ended months ago. The export took `find -mtime` for the session's age and exported them all into a window meant for the last 30 days. The age of a session is its newest `"timestamp"` — the newest in the file's tail, not the last one: a tool result can carry a timestamp of its own. The file's date decides only when there is none to read. The same trap waits for anything else that sorts or expires sessions by file date.
+
+## A failed `source` under `set -e` leaves without running the ERR trap
+
+confidence: verified
+src: hooks/session-start.sh#_require_lib @ 4090ca6
+
+Every hook sets `set -euo pipefail` and an ERR trap that prints the fallback output and exits 0 — the "hooks never block" rule rests on that trap. `source` of a file that is not there does not reach it: the shell prints "No such file or directory" and ends with exit 1, nothing on stdout (reproduced with bash 5.2 under Git Bash; `false` on the same line does fire the trap, and `source x || handler` does run the handler). So a partial install — one file of `bin/lib/` missing — made SessionStart, PreCompact and PostToolUse fail outright. `source x || handler` is not the cure: everything the sourced file runs would then execute with `set -e` switched off. Each of the three hooks checks the file first (`_require_lib`) and goes out through `_hook_error`; a library that is optional keeps the `[[ -f … ]] && source …` form.

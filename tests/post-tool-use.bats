@@ -169,3 +169,14 @@ make_commit() {  # $1 = subject
   run_hook_with '{"session_id":"ffffffffffffffff","tool_name":"Bash","tool_input":{"command":"git commit -m x"}}'
   [ "$(grep -c 'feat: stamp check' "$SESSION_FILE")" -eq 1 ]
 }
+
+@test "a missing library does not fail the tool call: exit 0, nothing on stdout" {
+  for lib in slug.sh validate-json.sh; do
+    cp "$REPO_ROOT/bin/lib/"*.sh "$TEST_CLAUDE_HOME/bin/lib/"
+    rm -f "$TEST_CLAUDE_HOME/bin/lib/$lib"
+    run_hook_with '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    grep -q "missing-lib=$lib" "$TEST_CLAUDE_HOME/debug/hook-trace.log"
+  done
+}
