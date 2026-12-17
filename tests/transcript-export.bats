@@ -102,3 +102,59 @@ EOF
   [ "$status" -eq 0 ]
   grep -q "MARKER-DO-NOT-REWRITE" "$out"
 }
+
+# --- size cap: a long session keeps its end (v6.25.2) ---
+
+make_long_jsonl() {  # six turns of ~350 bytes; Cyrillic, so a byte cut can land inside a character
+  local i who filler
+  filler=$(printf 'слово %.0s' $(seq 1 30))
+  for i in 1 2 3 4 5 6; do
+    who=user
+    [[ $((i % 2)) -eq 0 ]] && who=assistant
+    printf '{"type":"%s","message":{"role":"%s","content":"TURN-%s %s"}}\n' "$who" "$who" "$i" "$filler"
+  done > "$PROJ_DIR/sess-1.jsonl"
+}
+
+@test "a session over the cap keeps its latest turns, from a message boundary" {
+  make_long_jsonl
+  cd "$WORK_DIR"
+  run env CLAUDE_HOME="$TEST_CLAUDE_HOME" TRANSCRIPT_MAX_BYTES=1000 bash "$REPO_ROOT/bin/transcript-export.sh" "$SLUG"
+  [ "$status" -eq 0 ]
+  out="$PROJ_DIR/memory/raw/transcripts/sess-1.md"
+  grep -q "TURN-6" "$out"
+  grep -q "TURN-5" "$out"
+  ! grep -q "TURN-1" "$out"
+  ! grep -q "TURN-4" "$out"
+  grep -q "truncated at size cap" "$out"
+  # The kept part starts at a whole message, not in the middle of one.
+  grep -A2 "truncated at size cap" "$out" | grep -q '^\*\*User:\*\*$'
+  ! grep -q $'\xef\xbf\xbd' "$out"
+  # The cap holds on disk: no CRLF added on the way out (python on Windows did).
+  ! grep -q $'\r' "$out"
+  [ "$(wc -c < "$out")" -lt 1600 ]
+}
+
+@test "a session under the cap is exported whole, with no truncation line" {
+  make_long_jsonl
+  cd "$WORK_DIR"
+  run env CLAUDE_HOME="$TEST_CLAUDE_HOME" bash "$REPO_ROOT/bin/transcript-export.sh" "$SLUG"
+  [ "$status" -eq 0 ]
+  out="$PROJ_DIR/memory/raw/transcripts/sess-1.md"
+  grep -q "TURN-1" "$out"
+  grep -q "TURN-6" "$out"
+  ! grep -q "truncated at size cap" "$out"
+}
+
+@test "one message longer than the cap keeps its end and stays valid UTF-8" {
+  filler=$(printf 'слово %.0s' $(seq 1 300))
+  printf '{"type":"user","message":{"role":"user","content":"START-MARK %s END-MARK"}}\n' "$filler" > "$PROJ_DIR/sess-1.jsonl"
+  cd "$WORK_DIR"
+  run env CLAUDE_HOME="$TEST_CLAUDE_HOME" TRANSCRIPT_MAX_BYTES=1001 bash "$REPO_ROOT/bin/transcript-export.sh" "$SLUG"
+  [ "$status" -eq 0 ]
+  out="$PROJ_DIR/memory/raw/transcripts/sess-1.md"
+  grep -q "END-MARK" "$out"
+  ! grep -q "START-MARK" "$out"
+  grep -q "truncated at size cap" "$out"
+  ! grep -q $'\xef\xbf\xbd' "$out"
+  [ "$(wc -c < "$out")" -lt 2000 ]
+}

@@ -253,3 +253,42 @@ gotcha_with() {  # $1 = the src: line
   [[ "$output" != *"C--dev-cyr: Brief is"* ]]
   [[ "$output" == *"C--dev-cyrfat: Brief is 3199 chars (cap 3000)"* ]]
 }
+
+# --- transcript exports: the cap and the window are per file (v6.25.2) ---
+
+mk_export() {  # $1=slug  $2=name  $3=bytes
+  local d="$TEST_HOME/projects/$1/memory/raw/transcripts"
+  mkdir -p "$d"
+  head -c "$3" /dev/zero | tr '\0' 'y' > "$d/$2.md"
+  printf '%s' "$d/$2.md"
+}
+
+@test "vault-doctor: several exports under the per-file cap are not flagged, whatever their sum" {
+  mk_export "C--dev-tx" s1 250000 >/dev/null
+  mk_export "C--dev-tx" s2 250000 >/dev/null
+  mk_export "C--dev-tx" s3 250000 >/dev/null
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"C--dev-tx:"*"cap"* ]]
+  [[ "$output" == *"1 project(s) with transcripts, 750000B total"* ]]
+}
+
+@test "vault-doctor flags one export over the per-file cap" {
+  mk_export "C--dev-tx" s1 250000 >/dev/null
+  mk_export "C--dev-tx" big 330000 >/dev/null
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh"
+  [[ "$output" == *"C--dev-tx: 1 transcript export(s) over the 300000B per-file cap"* ]]
+}
+
+@test "vault-doctor flags exports past the window and removes them only under --fix" {
+  old=$(mk_export "C--dev-tx" old 1000)
+  fresh=$(mk_export "C--dev-tx" fresh 1000)
+  touch -d "2020-01-01" "$old" 2>/dev/null || touch -t 202001010000 "$old"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh"
+  [[ "$output" == *"C--dev-tx: 1 transcript export(s) past the 30d window"* ]]
+  [ -f "$old" ]
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh" --fix
+  [[ "$output" == *"C--dev-tx: removed 1 transcript export(s) past the 30d window"* ]]
+  [ ! -e "$old" ]
+  [ -f "$fresh" ]
+}

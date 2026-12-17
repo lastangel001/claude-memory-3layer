@@ -16,7 +16,9 @@
 #
 # Incremental: a .jsonl is skipped when its export is already newer.
 # Rotation: exports older than TRANSCRIPT_KEEP_DAYS (default 30) are deleted.
-# Cap: output truncated at TRANSCRIPT_MAX_BYTES (default 300000) per file.
+# Cap: TRANSCRIPT_MAX_BYTES (default 300000) per file. A longer session keeps
+#   its END — the latest turns are what a search after a compaction is for —
+#   starting at a message boundary, under a line that says the start is left out.
 #
 # Usage: transcript-export.sh [slug]   (default: slug computed from $PWD)
 
@@ -115,10 +117,19 @@ if not body.strip():
 enc = body.encode("utf-8")
 truncated = ""
 if len(enc) > max_bytes:
-    body = enc[:max_bytes].decode("utf-8", errors="ignore")
-    truncated = "\n\n*[truncated at size cap]*\n"
-with open(dst, "w", encoding="utf-8") as f:
-    f.write(body + truncated)
+    # Keep the end, not the start. A cut in the middle of a character is
+    # dropped by errors="ignore"; then move on to the first whole message.
+    tail = enc[len(enc) - max_bytes:].decode("utf-8", errors="ignore")
+    sep = "\n\n---\n\n"
+    cut = tail.find(sep)
+    if cut != -1 and tail[cut + len(sep):].strip():
+        tail = tail[cut + len(sep):]
+    body = tail
+    truncated = "*[truncated at size cap: the earlier part of the session is left out]*\n\n"
+# newline="\n": text mode on Windows turns every \n into \r\n on the way out,
+# which put the file over the cap that was applied just above.
+with open(dst, "w", encoding="utf-8", newline="\n") as f:
+    f.write(truncated + body)
 PYEOF
 }
 
@@ -156,10 +167,16 @@ if (!out.trim()) process.exit(3);
 let buf = Buffer.from(out, "utf8");
 let truncated = "";
 if (buf.length > maxBytes) {
-  out = buf.subarray(0, maxBytes).toString("utf8");
-  truncated = "\n\n*[truncated at size cap]*\n";
+  // Keep the end, not the start. A cut in the middle of a character decodes
+  // to U+FFFD: drop those, then move on to the first whole message.
+  let tail = buf.subarray(buf.length - maxBytes).toString("utf8").replace(/^\uFFFD+/, "");
+  const sep = "\n\n---\n\n";
+  const cut = tail.indexOf(sep);
+  if (cut !== -1 && tail.slice(cut + sep.length).trim()) tail = tail.slice(cut + sep.length);
+  out = tail;
+  truncated = "*[truncated at size cap: the earlier part of the session is left out]*\n\n";
 }
-fs.writeFileSync(dst, out + truncated);
+fs.writeFileSync(dst, truncated + out);
 JSEOF
 }
 

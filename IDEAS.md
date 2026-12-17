@@ -108,6 +108,8 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] Protocol rule: prose that reaches a file through a shell command goes on stdin from a quoted heredoc (v6.25.0)
 - [x] Start-load sizes in characters, not bytes: `_char_len` for the Brief cap, the inlined SESSION.md and the context cap; `vault-doctor.sh` measures the same way (v6.25.1)
 - [x] Timeline lines for the start load: `# Timeline` as well as `## Timeline`, the five latest by date wherever they sit in the file (v6.25.1)
+- [x] Transcript export on its own per-project marker (it shared the machine-wide 6h qmd marker, so most projects were never exported); a session over the cap keeps its end (v6.25.2)
+- [x] `vault-doctor.sh` checks transcript exports per file — the cap and the retention window — and `--fix` removes exports past the window (v6.25.2)
 
 ---
 
@@ -148,6 +150,12 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 #### L/S — shellcheck in the local loop
 
 shellcheck is CI-only, so a lint warning costs a push and a red run: twice now it was `SC2154` on a variable set by a sourced library, and each time the tests never ran on that job. `.githooks/pre-commit` could run it when it is on PATH and say plainly when it is not, and INSTALL.md could name the one-line install per platform. Blocked on nothing but a decision whether a dev dependency is worth documenting for a repo whose users need none.
+
+#### L/S — a fresh transcript export waits for the index; `.claude-private` is read from the current directory
+
+**What:** since v6.25.2 a project is exported at most every 15 minutes, but `qmd update` still runs once in 6 hours for the machine, so with qmd installed a new export can be invisible to `/recall` for that long (the ripgrep path sees it at once). Separately, `transcript-export.sh <slug>` decides privacy by `.claude-private` in `$PWD`: run by hand from another directory, it exports a project that opted out.
+**Why:** the first is a delay, not a loss, and running `qmd update` after every export would undo the debounce that keeps a node process from starting at each session start; the second needs a hand-typed command with a foreign slug — the hook always runs it from the project's own directory.
+**How:** let the export report whether it wrote anything and run `qmd update` only then; resolve the project root from the `cwd:` of that project's SESSION.md when a slug is given.
 
 #### L/S — `cut -c` left in display paths; recall test assumes `rg` outside `/usr/bin`
 

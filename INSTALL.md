@@ -337,7 +337,8 @@ Controls:
 - Opt out globally: `touch ~/.claude/.transcript-export-disabled`
 - A project with `.claude-private` in its root is never exported
 - `<private>...</private>` blocks are stripped from exports
-- Retention: `TRANSCRIPT_KEEP_DAYS` (default 30) — older exports are deleted; size cap per file: `TRANSCRIPT_MAX_BYTES` (default 300000)
+- Retention: `TRANSCRIPT_KEEP_DAYS` (default 30) — older exports are deleted when their project is next exported, or by `vault-doctor.sh --fix`; size cap per file: `TRANSCRIPT_MAX_BYTES` (default 300000) — a longer session keeps its latest turns
+- How often: at a session start, at most once in 15 minutes per project (`TRANSCRIPT_EXPORT_INTERVAL`, seconds); the search index is refreshed at most once in 6 hours, so a new export may take that long to show up in `/recall`
 
 ## Optional: `memory-researcher` subagent
 

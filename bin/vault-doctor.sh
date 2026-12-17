@@ -23,7 +23,8 @@
 #
 # Usage:
 #   bash ~/.claude/bin/vault-doctor.sh              # report only
-#   bash ~/.claude/bin/vault-doctor.sh --fix        # also wipe stale SESSION.md
+#   bash ~/.claude/bin/vault-doctor.sh --fix        # also wipe stale SESSION.md, remove
+#                                                   # transcript exports past their window
 #   bash ~/.claude/bin/vault-doctor.sh --stale-days 60
 #
 # Exit: 0 if no failures, 1 if any hard failure (broken link).
@@ -37,7 +38,8 @@ PROJECT_NOBRIEF_MAX_BYTES=8192                          # above this a project.m
 _vd_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/slug.sh
 [[ -f "$_vd_here/lib/slug.sh" ]] && source "$_vd_here/lib/slug.sh"
-TRANSCRIPT_MAX_BYTES="${TRANSCRIPT_MAX_BYTES:-307200}"   # 300 KB, matches transcript-export
+TRANSCRIPT_MAX_BYTES="${TRANSCRIPT_MAX_BYTES:-300000}"   # per file, the same default as transcript-export.sh
+TRANSCRIPT_KEEP_DAYS="${TRANSCRIPT_KEEP_DAYS:-30}"       # the same default as transcript-export.sh
 CITE_MAX_COMMITS="${VAULT_CITE_COMMITS:-5}"
 L1A_MAX_LINES="${VAULT_L1A_MAX_LINES:-200}"            # Claude Code's own guidance for a CLAUDE.md
 FIX=0
@@ -132,18 +134,36 @@ say ""
 # ─────────────────────────────────────────────
 # A3. Transcript-export retention
 # ─────────────────────────────────────────────
+# The cap is per FILE (transcript-export.sh truncates each export to it) and
+# the window is per file too (exports past it are deleted when that project is
+# next exported). Until v6.25.2 this compared a project's whole directory with
+# the per-file cap, so every project with a few long sessions was "over".
 say "Transcript export retention:"
 _tx_total=0
 _tx_dirs=0
+# Room for the frontmatter header and the truncation line around the body,
+# and for exports written before v6.25.2 by python on Windows: CRLF line ends
+# were added after the cut, a percent or two on top of the cap.
+_tx_file_max=$((TRANSCRIPT_MAX_BYTES + TRANSCRIPT_MAX_BYTES / 20 + 2048))
 for txdir in "$CLAUDE_HOME/projects"/*/memory/raw/transcripts; do
   [[ -d "$txdir" ]] || continue
   _tx_dirs=$((_tx_dirs + 1))
+  proj=$(basename "$(dirname "$(dirname "$(dirname "$txdir")")")")
   sz=$(find "$txdir" -type f -name '*.md' -exec cat {} + 2>/dev/null | wc -c | tr -d ' ')
   [[ -z "$sz" ]] && sz=0
   _tx_total=$((_tx_total + sz))
-  if [[ "$sz" -gt "$TRANSCRIPT_MAX_BYTES" ]]; then
-    proj=$(basename "$(dirname "$(dirname "$(dirname "$txdir")")")")
-    warn "$proj: transcripts ${sz}B > ${TRANSCRIPT_MAX_BYTES}B cap — export rolling window may be misconfigured"
+  _tx_big=$(find "$txdir" -type f -name '*.md' -size "+${_tx_file_max}c" 2>/dev/null | wc -l | tr -d ' ')
+  if [[ "${_tx_big:-0}" -gt 0 ]]; then
+    warn "$proj: $_tx_big transcript export(s) over the ${TRANSCRIPT_MAX_BYTES}B per-file cap — written with another TRANSCRIPT_MAX_BYTES, or not by transcript-export.sh"
+  fi
+  _tx_old=$(find "$txdir" -type f -name '*.md' -mtime "+$TRANSCRIPT_KEEP_DAYS" 2>/dev/null | wc -l | tr -d ' ')
+  if [[ "${_tx_old:-0}" -gt 0 ]]; then
+    if [[ $FIX -eq 1 ]]; then
+      find "$txdir" -type f -name '*.md' -mtime "+$TRANSCRIPT_KEEP_DAYS" -delete 2>/dev/null || true
+      ok "$proj: removed $_tx_old transcript export(s) past the ${TRANSCRIPT_KEEP_DAYS}d window"
+    else
+      warn "$proj: $_tx_old transcript export(s) past the ${TRANSCRIPT_KEEP_DAYS}d window (removed at that project's next export) — run --fix to remove now"
+    fi
   fi
 done
 if [[ $_tx_dirs -eq 0 ]]; then

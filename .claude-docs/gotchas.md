@@ -429,3 +429,24 @@ confidence: verified
 src: bin/lib/slug.sh#_project_timeline_latest @ de852db
 
 `tail -n 5` of the Timeline section was "the latest five" only for a file that is appended to. The protocol says "append", but files older than that rule grow from the top, and a file edited by several sessions is in no order at all — the hook then showed the oldest entries as the latest, with nothing to notice it by. When order matters and the lines carry their own key (here the date they start with), sort by the key instead of trusting the position.
+
+## One debounce marker for the machine starves work that is per project
+
+confidence: verified
+src: hooks/session-start.sh#tx_export_needed @ d9e1cc2
+
+The transcript export lived inside the background `qmd update` block and so inherited its debounce: one marker for the whole machine, six hours. `qmd update` indexes every project in one run, so one marker is right for it. The export handles only the project of the session that starts — under a shared marker the project that happened to open the window was exported and every other project opened in those six hours was not. Nothing failed and nothing was logged: the block reported `ok`, the busiest project had fresh exports, and the rest silently had none (found only by counting session files against exports). A job gets a marker with the scope of what it processes: per-project work, per-project marker (`memory/raw/transcripts/.last-export`).
+
+## A limit is checked at the granularity it is applied at
+
+confidence: verified
+src: bin/vault-doctor.sh#_tx_file_max @ d9e1cc2
+
+`transcript-export.sh` caps each export file at `TRANSCRIPT_MAX_BYTES`. `vault-doctor.sh` read the same variable name, summed all exports of a project and compared the sum with it — a per-file limit applied to a directory — and its default was a different number (307,200 against 300,000). The warning fired for every project with a few long sessions and pointed at a rotation that was working. When two scripts share a limit, the check states the unit in its message ("per-file cap") and both take the same default.
+
+## Python on Windows adds CRLF after you measured the bytes
+
+confidence: verified
+src: bin/transcript-export.sh#convert_with_python3 @ d9e1cc2
+
+`open(dst, "w", encoding="utf-8")` is text mode: on Windows every `\n` leaves as `\r\n`. The export cut its body to the byte cap and then wrote it this way, so a capped file was larger than the cap by its number of lines, and every export had CRLF line ends. Nothing complained — markdown reads the same. A file whose size or bytes matter is opened with `newline="\n"` (or in binary); the same holds for every python heredoc in this repo that writes a file another script measures or greps.
