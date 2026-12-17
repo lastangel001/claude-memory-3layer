@@ -973,3 +973,65 @@ init_repo_on() {  # $1 = branch
   [[ "$output" == *"Read /profiles/reviewer.md"* ]]
   [[ "$output" == *"Do NOT read the default IDENTITY.md"* ]]
 }
+
+# --- v6.25.1: the caps are in characters, the Timeline goes by date ------------
+
+@test "brief: a Cyrillic Brief under 3000 characters is inlined though it is over 3000 bytes" {
+  {
+    printf '# Проект\n## Brief\nКИРИЛЛИЦА-МАРКЕР\n'
+    for i in $(seq 100 164); do printf 'строка номер %s: что нужно знать сразу\n' "$i"; done
+    printf '## Остальное\nНЕ-ЗАГРУЖАТЬ\n'
+  } | make_project
+  # make_project ran in a pipeline, so PROJECT_FILE did not come back: name the file
+  [ "$(wc -c < "$TEST_CLAUDE_HOME/projects/$(slug_for "$PWD")/memory/project.md")" -gt 4000 ]
+  export LC_ALL=C
+  run_hook
+  unset LC_ALL
+  [ "$status" -eq 0 ]
+  json_is_valid "$output"
+  [[ "$output" == *"КИРИЛЛИЦА-МАРКЕР"* ]]
+  [[ "$output" == *"строка номер 164"* ]]
+  [[ "$output" != *"НЕ-ЗАГРУЖАТЬ"* ]]
+  [[ "$output" != *"over the 3000-char cap"* ]]
+  grep -q 'brief=yes' "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
+}
+
+@test "brief: over the cap the message gives the size in characters" {
+  {
+    printf '# Проект\n## Brief\n'
+    for i in $(seq 100 179); do printf 'строка номер %s: что нужно знать сразу\n' "$i"; done
+    printf '## Остальное\nx\n'
+  } | make_project
+  export LC_ALL=C
+  run_hook
+  unset LC_ALL
+  [ "$status" -eq 0 ]
+  json_is_valid "$output"
+  # 80 lines of 39 characters and 79 line breaks between them (5,519 bytes)
+  [[ "$output" == *"Its Brief section is 3199 chars"*"over the 3000-char cap"* ]]
+  grep -q 'brief=over-cap' "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
+}
+
+@test "brief: Timeline lines come from a first-level heading too, the latest by date wherever they sit" {
+  make_project <<'EOF'
+# Project
+## Brief
+BRIEF-MARKER
+# Timeline
+- 2026-02-06: TL-SIX newest, written at the top
+- 2026-02-05: TL-FIVE
+- 2026-02-04: TL-FOUR
+- 2026-02-03: TL-THREE
+- 2026-02-02: TL-TWO
+- 2026-02-01: TL-ONE oldest, at the bottom
+EOF
+  run_hook
+  [ "$status" -eq 0 ]
+  json_is_valid "$output"
+  [[ "$output" == *"BRIEF-MARKER"* ]]
+  [[ "$output" == *"TL-SIX newest"* ]]
+  [[ "$output" == *"TL-TWO"* ]]
+  [[ "$output" != *"TL-ONE oldest"* ]]
+  # shown in the order they happened
+  [[ "$output" == *"TL-TWO"*"TL-SIX newest"* ]]
+}

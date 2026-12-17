@@ -379,3 +379,55 @@ _project_brief() {
     on { print }' || true
   return 0
 }
+
+# --- Length in characters, whatever the locale (v6.25.1) ----------------------
+# `${#var}` counts BYTES when the shell runs under C/POSIX — and a hook does:
+# Claude Code starts it with no LANG / LC_ALL on Windows. A cap documented in
+# characters then halves for Cyrillic and shrinks to a third for CJK. Count the
+# way that does not depend on the locale: drop the UTF-8 continuation bytes
+# (0x80-0xBF), what is left is one byte per character.
+_char_len() {
+  local LC_ALL=C _cl_s="${1:-}"
+  _cl_s=${_cl_s//[$'\x80'-$'\xbf']/}
+  printf '%s\n' "${#_cl_s}"
+}
+
+# --- The latest Timeline lines of a project.md (v6.25.1) ----------------------
+# Print the $2 (default 5) latest bullet lines of the Timeline section of the
+# file $1, the oldest of them first. The section runs from a `# Timeline` or
+# `## Timeline` heading to the next heading of the same or a higher level;
+# fenced code blocks do not count.
+# "Latest" goes by the date a line starts with (`- YYYY-MM-DD`), not by its
+# place in the file: some files are appended to, some grow from the top, some
+# are in no order at all. A line with no date keeps the date of its neighbour,
+# and lines of one day keep the order they were written in (a file whose first
+# date is later than its last one is read bottom-up).
+_project_timeline_latest() {
+  [[ -f "${1:-}" ]] || return 0
+  local _tl_n="${2:-5}"
+  [[ "$_tl_n" =~ ^[0-9]+$ ]] || _tl_n=5
+  tr -d '\r' < "$1" 2>/dev/null | awk '
+    function datekey(s,   t) {
+      if (match(s, /^[[:space:]]*-[[:space:]]+[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)) {
+        t = substr(s, RSTART, RLENGTH)
+        return substr(t, length(t) - 9)
+      }
+      return ""
+    }
+    /^```/ { fence = !fence }
+    !on && !fence && /^##? Timeline/ { on = 1; lvl = length($1); next }
+    on && !fence && /^##? / { if (length($1) <= lvl) exit }
+    on && !fence && /^[[:space:]]*-[[:space:]]/ { line[++c] = $0 }
+    END {
+      first = ""; last = ""
+      for (i = 1; i <= c; i++) { d = datekey(line[i]); if (d != "") { if (first == "") first = d; last = d } }
+      desc = (first != "" && first > last)
+      prev = "0000-00-00"
+      for (k = 1; k <= c; k++) {
+        i = desc ? c - k + 1 : k
+        d = datekey(line[i]); if (d == "") d = prev; else prev = d
+        printf "%s\t%s\n", d, line[i]
+      }
+    }' | LC_ALL=C sort -s -t "$(printf '\t')" -k1,1 | tail -n "$_tl_n" | cut -f2- || true
+  return 0
+}

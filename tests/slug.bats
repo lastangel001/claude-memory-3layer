@@ -176,3 +176,57 @@ teardown() {
   [ -z "$task_key" ]
   rm -rf "$d"
 }
+
+# --- v6.25.1: sizes in characters, Timeline by date ---------------------------
+
+@test "_char_len: counts characters, not bytes, whatever the locale" {
+  s='заметка проекта — 12'          # 20 characters, 35 bytes
+  [ "$(_char_len "$s")" = "20" ]
+  [ "$(_char_len "")" = "0" ]
+  [ "$(_char_len "plain ascii")" = "11" ]
+  run env LC_ALL=C bash -c 'source "$1"; _char_len "$2"' _ "$REPO_ROOT/bin/lib/slug.sh" "$s"
+  [ "$output" = "20" ]
+  run bash -c 'export LC_ALL=C.UTF-8 2>/dev/null; source "$1"; _char_len "$2"' _ "$REPO_ROOT/bin/lib/slug.sh" "$s"
+  [ "${lines[${#lines[@]}-1]}" = "20" ]
+}
+
+@test "_char_len: leaves the caller's locale alone" {
+  before="${LC_ALL-unset}"
+  _char_len "привет" >/dev/null
+  [ "${LC_ALL-unset}" = "$before" ]
+}
+
+@test "_project_timeline_latest: an appended file gives its last lines, oldest first" {
+  f="$(mktemp)"
+  printf '# P\n## Timeline\n- 2026-01-01: one\n- 2026-01-02: two\n- 2026-01-03: three\n- 2026-01-04: four\n## Next\n- 2026-09-09: not timeline\n' > "$f"
+  out="$(_project_timeline_latest "$f" 3)"
+  [ "$out" = "$(printf -- '- 2026-01-02: two\n- 2026-01-03: three\n- 2026-01-04: four')" ]
+  rm -f "$f"
+}
+
+@test "_project_timeline_latest: a file that grows from the top still gives the newest lines" {
+  f="$(mktemp)"
+  printf '## Timeline\n\n- 2026-03-09: newest\n- 2026-03-08: b second of the day\n- 2026-03-08: a first of the day\n- 2026-02-01: old\n- 2026-01-01: oldest\n' > "$f"
+  out="$(_project_timeline_latest "$f" 3)"
+  [ "$out" = "$(printf -- '- 2026-03-08: a first of the day\n- 2026-03-08: b second of the day\n- 2026-03-09: newest')" ]
+  rm -f "$f"
+}
+
+@test "_project_timeline_latest: lines in no order are picked by date; an undated line stays with its neighbour" {
+  f="$(mktemp)"
+  printf '## Timeline\n- 2026-05-01: early\n- 2026-07-20: late\n- note with no date, written after late\n- 2026-06-10: middle\n- 2026-07-25..28: range, latest\n' > "$f"
+  out="$(_project_timeline_latest "$f" 3)"
+  [ "$out" = "$(printf -- '- 2026-07-20: late\n- note with no date, written after late\n- 2026-07-25..28: range, latest')" ]
+  rm -f "$f"
+}
+
+@test "_project_timeline_latest: a first-level heading works and ends at the next first-level heading" {
+  f="$(mktemp)"
+  printf '# Notes\ntext\n# Timeline\n- 2026-01-01: one\n```\n# not a heading\n- 2026-12-31: inside a fence\n```\n- 2026-01-02: two\n# Other\n- 2026-08-08: other section\n' > "$f"
+  out="$(_project_timeline_latest "$f")"
+  [ "$out" = "$(printf -- '- 2026-01-01: one\n- 2026-01-02: two')" ]
+  printf '# P\nno timeline here\n- 2026-01-01: a bullet elsewhere\n' > "$f"
+  [ -z "$(_project_timeline_latest "$f")" ]
+  [ -z "$(_project_timeline_latest "$f.missing")" ]
+  rm -f "$f"
+}

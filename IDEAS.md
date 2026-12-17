@@ -106,6 +106,8 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] `project.md` keyed by the git remote — one file for every clone, worktree and subdirectory; `bin/rekey.sh` moves existing notes and carries them over a remote change (v6.25.0)
 - [x] Secret scanner (`bin/secret-scan.sh`) and a PreToolUse write guard for memory files — Write, Edit, MultiEdit, Bash and PowerShell; fails closed without a JSON parser (v6.25.0)
 - [x] Protocol rule: prose that reaches a file through a shell command goes on stdin from a quoted heredoc (v6.25.0)
+- [x] Start-load sizes in characters, not bytes: `_char_len` for the Brief cap, the inlined SESSION.md and the context cap; `vault-doctor.sh` measures the same way (v6.25.1)
+- [x] Timeline lines for the start load: `# Timeline` as well as `## Timeline`, the five latest by date wherever they sit in the file (v6.25.1)
 
 ---
 
@@ -149,7 +151,7 @@ shellcheck is CI-only, so a lint warning costs a push and a red run: twice now i
 
 #### L/S — `cut -c` left in display paths; recall test assumes `rg` outside `/usr/bin`
 
-**What:** `bin/memstat.sh` (`cut -c1-58`) and `bin/recall.sh` (`cut -c1-240`) still truncate by bytes; `tests/recall.bats` "works when ripgrep is absent" fails on a machine where `rg` lives in `/usr/bin` (taking that directory off PATH removes `bash` too).
+**What:** `bin/memstat.sh` (`cut -c1-58`) and `bin/recall.sh` (`cut -c1-240`) still truncate by bytes, and so do two `awk` cuts in `hooks/session-start.sh` under the hook's byte locale (a Timeline line at 240, the snapshot budget of 2,200 — Cyrillic gets half of each; `iconv -c` then drops the split letter, so the JSON stays valid); `tests/recall.bats` "works when ripgrep is absent" fails on a machine where `rg` lives in `/usr/bin` (taking that directory off PATH removes `bash` too).
 **Why:** the cuts only garble the last letter of a line shown to a person — nothing validates that output — so they are cosmetic; the test failure is an environment artefact, not a product bug, but it makes `bats tests/` red locally.
 **How:** truncate with `awk` under a UTF-8 locale or in the interpreter that already reads the text; in the test, shadow `rg` with a PATH-first stub that exits 127 instead of removing its directory.
 

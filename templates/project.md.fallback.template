@@ -8,8 +8,8 @@ project: <NAME>
 <!-- L1 layer. Lives at the path the SessionStart hook names: keyed by the git remote
      when the repository has one (~/.claude/projects/git-<host>--<owner>--<repo>/memory/project.md),
      by the working directory otherwise (~/.claude/projects/<slug>/memory/project.md).
-     At session start the hook inlines ONLY the "Brief" section below and the last
-     Timeline lines; the rest is read on demand or found by /recall.
+     At session start the hook inlines ONLY the "Brief" section below and the five
+     latest Timeline lines (by their date); the rest is read on demand or found by /recall.
      This file persists across sessions. Promote into it ONLY on explicit "remember/запомни".
      Highest-leverage section is "Known gotchas" — fill it as you discover non-obvious foot-guns.
      Prose style: compressed caveman notation (same rule and toggle as SESSION.md). -->

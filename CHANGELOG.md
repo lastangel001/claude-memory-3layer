@@ -1,5 +1,17 @@
 # Changelog
 
+## v6.25.1 — 2026-12-17 — the start load counts characters and picks Timeline lines by date
+
+Three defects in the bounded start load of v6.25.0, found on the first project notes written in Russian.
+
+**Fixed**
+- **The 3,000-character cap of a Brief was a 3,000-byte cap on Windows.** Claude Code starts a hook with no `LANG` / `LC_ALL` there, and under that locale bash's `${#var}` counts bytes. A Cyrillic Brief got half the documented room (a 2,000-character one is about 3,700 bytes and was refused), CJK a third; the "over the cap" message reported bytes as characters. `_char_len` in `bin/lib/slug.sh` counts characters under any locale (it drops the UTF-8 continuation bytes), and SessionStart uses it for the Brief cap, for the 5,000-character limit on an inlined SESSION.md and for the fit under the context cap — measured in bytes, a Brief that passed its own cap could still be shed there. `vault-doctor.sh` measures a Brief the same way.
+- **Timeline lines under a first-level heading were not inlined.** The Brief was accepted as `# Brief` or `## Brief`, the Timeline only as `## Timeline`; a file with `# Timeline` got its Brief and no history. Both levels work now, the section ends at the next heading of the same or a higher level, and a fenced code block does not end it.
+- **"The latest five" were the bottom five.** That is right for a file that is appended to and wrong for one that grows from the top, where the hook showed the five oldest lines; a file in no order got whatever came last. `_project_timeline_latest` picks by the date a line starts with (`- YYYY-MM-DD`), keeps an undated line next to its neighbour and the lines of one day in the order they were written, and prints the five oldest-first.
+
+**Tests**
+- 10 new (334 in all): `_char_len` under `C` and a UTF-8 locale, the four shapes of a Timeline section, a Cyrillic Brief under and over the cap in the hook and in `vault-doctor.sh`, a first-level Timeline heading that grows from the top.
+
 ## v6.25.0 — 2026-12-16 — memory for a team: bounded start, checkable records, a write guard
 
 Nine changes that came out of comparing this line with [xchg-app/memory-3layer](https://github.com/xchg-app/memory-3layer) v8 (same root, v6.2.3). The question was what a team needs when every member runs agents with the same memory version: a start that costs the same on every machine, records that can be checked against a revision, notes that do not split by clone, and rules that are enforced by a hook where they used to be advice to the model. A journal per task and a shared memory hub were not taken — see IDEAS.md → Parked / Rejected.

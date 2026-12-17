@@ -31,7 +31,7 @@ Pure bash (4+) plus one zero-dependency Node script. No build step, no daemon. T
 
 The start marker is shared: PostToolUse re-touches it after its own append when the session had been silent (an auto-captured line is not the model's write), and PreCompact reads it to tell a silent session's summary that it is the only record.
 
-What SessionStart adds to the context since v6.25.0, each as its own note: the Brief of `project.md` in a `<memory-record kind="project-brief">` frame (`_project_brief` in `slug.sh`), the record stamp (`_git_position` + `_record_stamp`), the task folder (`bin/lib/repo-config.sh`, from `<repo>/.claude-memory`), the session scope and profile, and marked lines that are gone (`bin/lib/user-lines.sh`). When the context does not fit the cap, the brief is shed before the snapshot.
+What SessionStart adds to the context since v6.25.0, each as its own note: the Brief of `project.md` in a `<memory-record kind="project-brief">` frame (`_project_brief` and `_project_timeline_latest` in `slug.sh`; every size there is in characters, `_char_len`), the record stamp (`_git_position` + `_record_stamp`), the task folder (`bin/lib/repo-config.sh`, from `<repo>/.claude-memory`), the session scope and profile, and marked lines that are gone (`bin/lib/user-lines.sh`). When the context does not fit the cap, the brief is shed before the snapshot.
 
 All five fail open: `set -euo pipefail` + an ERR trap that logs and exits 0 with fallback JSON. A hook must never block a session or a tool call.
 

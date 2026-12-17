@@ -165,8 +165,11 @@ if declare -F _project_brief >/dev/null 2>&1; then
     _b=$(_project_brief "$pf")
     bytes=$(wc -c < "$pf" 2>/dev/null | tr -d ' ')
     [[ -z "$bytes" ]] && bytes=0
-    if [[ ${#_b} -gt $BRIEF_MAX_CHARS ]]; then
-      warn "$proj: Brief is ${#_b} chars (cap $BRIEF_MAX_CHARS) — not inlined at session start; trim it to what every session needs"
+    # characters, not bytes — measured the way the hook measures it
+    _b_len=${#_b}
+    declare -F _char_len >/dev/null 2>&1 && _b_len=$(_char_len "$_b")
+    if [[ $_b_len -gt $BRIEF_MAX_CHARS ]]; then
+      warn "$proj: Brief is ${_b_len} chars (cap $BRIEF_MAX_CHARS) — not inlined at session start; trim it to what every session needs"
       _proj_bad=1
     elif [[ -z "$_b" && "$bytes" -gt "$PROJECT_NOBRIEF_MAX_BYTES" ]]; then
       warn "$proj: project.md ${bytes}B with no Brief section — read whole at every start; add '## Brief' (up to $BRIEF_MAX_CHARS chars)"
