@@ -1,5 +1,20 @@
 # Changelog
 
+## v6.25.3 — 2026-12-17 — the transcript window is measured from a session's last entry
+
+**Fixed**
+- **Sessions that ended long ago were exported as recent.** `transcript-export.sh` took the age of a session from the date of its `.jsonl`. Claude Code appends lines to a session file after the session is over (cost totals, the title, the mode, the last prompt), with no timestamp in them and for sessions of any age, so a conversation that ended months ago had a file changed this week and was exported into the 30-day window. The window is now measured from the newest `timestamp` in the file's last 256 KB. A file older than the window is still skipped by its date, as before, and a file with no timestamp to read is still judged by its date.
+
+**Docs**
+- `.claude-docs/gotchas.md`: three entries about `hooks/session-start.sh` re-verified against the code and their citations moved forward — the context cap (what is shed first, lengths in characters), the background refresh stamp (written only when the index part ran), the compaction observations. The statements that v6.25.0–v6.25.2 made obsolete are kept as dated History lines. One new entry: the date of a session file is not when the session last spoke.
+- IDEAS.md: one open item — the transcript export has a kick-off marker and no completion check.
+
+**Tests**
+- 3 new (346 in all): a session that ended before the window is not exported though its file changed today, while a recent one beside it is; `TRANSCRIPT_KEEP_DAYS` moves the window for the last entry; an older timestamp inside a later line does not age a recent session.
+
+**Upgrade note**
+- Nothing to run. An export already written for a session that ended before the window is not rewritten and leaves with the rotation, at most `TRANSCRIPT_KEEP_DAYS` after it was written; delete the file to remove it sooner.
+
 ## v6.25.2 — 2026-12-17 — transcripts are exported for every project, and a long one keeps its end
 
 `vault-doctor.sh` reported transcript exports "over the cap" in several projects. The report was wrong, and the look behind it found that most sessions were not exported at all.

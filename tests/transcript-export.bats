@@ -158,3 +158,47 @@ make_long_jsonl() {  # six turns of ~350 bytes; Cyrillic, so a byte cut can land
   ! grep -q $'\xef\xbf\xbd' "$out"
   [ "$(wc -c < "$out")" -lt 2000 ]
 }
+
+# --- the window is measured from the last entry, not from the file's date (v6.25.3) ---
+
+iso_days_ago() {  # $1 = days -> UTC ISO-8601 with milliseconds, GNU or BSD date
+  date -u -d "$1 days ago" +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null \
+    || date -u -v-"$1"d +%Y-%m-%dT%H:%M:%S.000Z
+}
+
+make_dated_jsonl() {  # $1 = session name, $2 = timestamp of its only message, $3 = its text
+  printf '{"type":"user","timestamp":"%s","message":{"role":"user","content":"%s"}}\n' "$2" "$3" \
+    > "$PROJ_DIR/$1.jsonl"
+  # what Claude Code appends long after a session ended: no timestamp, new file date
+  printf '%s\n' '{"type":"cost-state","sessionId":"s","totalCostUSD":1}' \
+                '{"type":"last-prompt","lastPrompt":"p","sessionId":"s"}' >> "$PROJ_DIR/$1.jsonl"
+}
+
+@test "a session that ended before the window is not exported, though its file changed today" {
+  make_dated_jsonl old-1 "$(iso_days_ago 200)" "SESSION-FROM-LONG-AGO"
+  make_dated_jsonl new-1 "$(iso_days_ago 1)" "SESSION-FROM-YESTERDAY"
+  run run_export
+  [ "$status" -eq 0 ]
+  [ ! -e "$PROJ_DIR/memory/raw/transcripts/old-1.md" ]
+  grep -q "SESSION-FROM-YESTERDAY" "$PROJ_DIR/memory/raw/transcripts/new-1.md"
+}
+
+@test "TRANSCRIPT_KEEP_DAYS moves the window for the last entry too" {
+  make_dated_jsonl mid-1 "$(iso_days_ago 40)" "SESSION-FROM-FORTY-DAYS-AGO"
+  run run_export
+  [ "$status" -eq 0 ]
+  [ ! -e "$PROJ_DIR/memory/raw/transcripts/mid-1.md" ]
+  cd "$WORK_DIR"
+  run env CLAUDE_HOME="$TEST_CLAUDE_HOME" TRANSCRIPT_KEEP_DAYS=60 bash "$REPO_ROOT/bin/transcript-export.sh" "$SLUG"
+  [ "$status" -eq 0 ]
+  grep -q "SESSION-FROM-FORTY-DAYS-AGO" "$PROJ_DIR/memory/raw/transcripts/mid-1.md"
+}
+
+@test "an older timestamp inside a later line does not age a recent session" {
+  make_dated_jsonl mix-1 "$(iso_days_ago 2)" "RECENT-WITH-OLD-PAYLOAD"
+  printf '%s\n' '{"type":"user","toolUseResult":{"timestamp":"2001-02-03T04:05:06.000Z"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]}}' \
+    >> "$PROJ_DIR/mix-1.jsonl"
+  run run_export
+  [ "$status" -eq 0 ]
+  grep -q "RECENT-WITH-OLD-PAYLOAD" "$PROJ_DIR/memory/raw/transcripts/mix-1.md"
+}
