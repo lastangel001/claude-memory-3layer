@@ -118,6 +118,8 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] `vault-doctor.sh --fix` leaves the stale session's goal and next step in `project.md` `## Timeline` before the wipe (v6.27.0)
 - [x] The write guard asks before a `Write`, `Edit` / `MultiEdit` or a shell overwrite drops a `[user YYYY-MM-DD]` line (v6.28.0)
 - [x] A `password` kind for short passwords with special characters, GitLab tokens by every documented prefix, the scan under `LC_ALL=C grep -a` (v6.29.0)
+- [x] The write guard lets a shell command that only reads memory files through unscanned, and decodes a `\uXXXX` escape in a `Write` path instead of letting it pass (v6.30.0)
+- [x] README says what the write guard does not see: a `cd` and a relative path, a path in a variable, a write by an interpreter or `cp` / `mv`, a value that exists only at run time (v6.30.0)
 
 ---
 
@@ -147,22 +149,6 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 
 **Blocked on:** deciding what counts as "current" needs a model. The script can do the backup, the split and the coverage check; the model chooses which lines stay.
 
-#### L/S — shellcheck in the local loop
-
-shellcheck is CI-only, so a lint warning costs a push and a red run: twice now it was `SC2154` on a variable set by a sourced library, and each time the tests never ran on that job. `.githooks/pre-commit` could run it when it is on PATH and say plainly when it is not, and INSTALL.md could name the one-line install per platform. Blocked on nothing but a decision whether a dev dependency is worth documenting for a repo whose users need none.
-
-#### L/S — The write guard refuses a command that only reads a memory file
-
-**What:** for `Bash` / `PowerShell` the guard scans the whole event as soon as a memory file is named anywhere in it. Checked: a command that counts lines in `SESSION.md` and, further on, echoes a token-shaped string to something else is refused. Scan only when the command writes to such a path — a redirect, `tee`, `Set-Content` / `Add-Content` / `Out-File`, `sed -i`.
-**Why:** a refusal with no write behind it teaches people to switch the guard off. This narrows what the parked item "The write guard sees the command, not what the command does" describes; it does not solve it.
-**How:** one `grep -E` for "a write operator followed by a memory path" before the scan; reading and searching pass untouched.
-
-#### L/S — The write guard lets a `Write` through when its path carries a `\uXXXX` escape
-
-**What:** `_json_path_field` returns nothing for a path with a `\uXXXX` escape (it cannot decode one in bash), and the guard reads "no path" as "not a memory file" and leaves. Checked: the same `Write` of a token-shaped string is refused with the folder name in plain letters or in raw non-Latin letters, and passes when one letter of the folder name is written as an escape.
-**Why:** Claude Code sends non-Latin paths as raw UTF-8 today, so this has not been seen in real use; but the guard fails open on an input it could not read, where failing closed costs nothing — the first gate has already found a memory file name in the event.
-**How:** an empty path for `Write` / `Edit` / `MultiEdit` goes on to the scan instead of `exit 0`. One test with an escaped path.
-
 #### L/S — a fresh transcript export waits for the index; `.claude-private` is read from the current directory
 
 **What:** since v6.25.2 a project is exported at most every 15 minutes, but `qmd update` still runs once in 6 hours for the machine, so with qmd installed a new export can be invisible to `/recall` for that long (the ripgrep path sees it at once). Separately, `transcript-export.sh <slug>` decides privacy by `.claude-private` in `$PWD`: run by hand from another directory, it exports a project that opted out.
@@ -191,7 +177,7 @@ On a machine with jq but neither python3 nor node, an upgrade keeps an old PostT
 
 #### L/S — The write guard sees the command, not what the command does
 
-The PreToolUse guard reads the text of a Bash / PowerShell command and the content of a `Write` / `Edit`. A value that only exists at run time — read from an environment variable, a file or another command's output and redirected into a memory file — never appears in that text, so it passes. So does a write made by a tool the matcher does not list (a notebook edit, a file tool of an MCP server). Closing the first needs a check *after* the write (PostToolUse scanning the changed memory file and saying so); closing the second needs the matcher widened per tool. `vault-doctor.sh` already catches both after the fact. Worth doing if a real leak shows up in a doctor run. Cheap part that needs no code: say in INSTALL.md what a guard that reads the command text does not see — a `cd` followed by a relative path, a path held in a variable, a write made by `python` or `perl -i`, `truncate`, `cp` / `mv` over the file — so nobody takes it for protection against intent.
+The PreToolUse guard reads the text of a Bash / PowerShell command and the content of a `Write` / `Edit`. A value that only exists at run time — read from an environment variable, a file or another command's output and redirected into a memory file — never appears in that text, so it passes. So does a write made by a tool the matcher does not list (a notebook edit, a file tool of an MCP server). Closing the first needs a check *after* the write (PostToolUse scanning the changed memory file and saying so); closing the second needs the matcher widened per tool. `vault-doctor.sh` already catches both after the fact. Worth doing if a real leak shows up in a doctor run. The cheap part, saying in the README what the guard does not see, shipped in v6.30.0.
 
 #### L/S — Move path-keyed notes to the remote key without being asked
 
@@ -206,6 +192,10 @@ Since v6.25.0 a repository **with** a remote has one `project.md` wherever the s
 `memory-eval.sh` measures retrieval: does recall return a file that holds the answer. Whether an agent then *answers correctly* needs a model run per question — non-deterministic, costs tokens, cannot gate CI. Worth doing by hand before changing the compression notation or the SESSION.md template: have a subagent that may read only the memory files answer the same questions, and compare.
 
 ### Rejected — with the reason
+
+#### shellcheck in the local loop (a pre-commit hook plus an install line per platform)
+
+shellcheck runs in CI on every push, and a warning there has cost a red run twice. Running it locally would mean a dev dependency to install and keep current on three platforms for a repository whose users need none of it. CI stays the one place it runs.
 
 #### Lightweight vector search without qmd (ONNX embedder)
 
@@ -235,9 +225,9 @@ Requires a server, a database and a model call on every write, and promotes with
 
 ## Notes
 
-### Where things stand (2026-11)
+### Where things stand (2026-12)
 
-All H and M items are shipped (v6.16.0–v6.24.0). The compaction path has been observed working end to end for manual and in-use sessions (v6.23.2), and idle sessions are handed their state on resume (v6.24.0). The backlog above holds two *open* items that need a human or more platforms, two *open* ones from the 2026-12-01 housekeeping pass that are ready to build, four *parked* ones, and four *rejected* with reasons. New ideas go under **Open** with what blocks them — or straight to a release.
+All H and M items are shipped (v6.16.0–v6.30.0). *Open* holds three items blocked outside the code (the background refresh on other platforms, PostCompact, a guided SESSION.md prune that needs a model) and two small ones ready to build (byte cuts in display paths, the export reaching the index late). New ideas go under **Open** with what blocks them, or straight to a release.
 
 ### 2026-12 addition
 

@@ -45,10 +45,18 @@ teardown() {
   [ "$slug_source" = "transcript" ]
 }
 
-@test "a real unicode escape in transcript_path falls back to the formula" {
+@test "a real unicode escape in transcript_path is decoded" {
   _resolve_project '{"transcript_path":"/home/\u0444/.claude/projects/-home-x/abc.jsonl"}' "/c/dev/foo"
-  [ "$slug" = "C--dev-foo" ]
-  [ "$slug_source" = "formula" ]
+  [ "$slug" = "-home-x" ]
+  [ "$slug_source" = "transcript" ]
+}
+
+@test "_json_path_field decodes a uXXXX escape to UTF-8 under any locale; one it cannot take gives nothing" {
+  [ "$(LC_ALL=C _json_path_field '{"file_path":"C:\\Users\\\u0444\u0430\\memory\\SESSION.md"}' file_path)" = 'C:/Users/фа/memory/SESSION.md' ]
+  [ "$(_json_path_field '{"file_path":"/a/\u4e2d\u0041/x\u005cy.md"}' file_path)" = '/a/中A/x/y.md' ]
+  [ -z "$(_json_path_field '{"file_path":"/a/\ud83d\ude00/SESSION.md"}' file_path)" ]
+  [ -z "$(_json_path_field '{"file_path":"/a/\u0001/SESSION.md"}' file_path)" ]
+  [ -z "$(_json_path_field '{"file_path":"/a/\u44/SESSION.md"}' file_path)" ]
 }
 
 @test "JSON-escaped forward slashes are accepted" {

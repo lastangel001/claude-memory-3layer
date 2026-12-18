@@ -44,7 +44,17 @@ _json_path_field() {  # $1 = JSON, $2 = field name -> the string value as a "/" 
     # JSON "\\" is one path backslash. Park it first: in C:\\users\\… the pair
     # followed by "u" is NOT a \uXXXX escape and must not be mistaken for one.
     tp=${tp//\\\\/$sep}
-    # A real \uXXXX escape can't be decoded here — let the caller fall back.
+    # A real \uXXXX escape is decoded to UTF-8 bytes by hand: printf's own \u
+    # depends on the locale, and hooks run under a byte one. One it cannot
+    # take (a surrogate pair, a control character, a short escape) gives ""
+    # and the caller falls back.
+    local u_re='\\u([0-9A-Fa-f]{4})' hex ch
+    while [[ $tp =~ $u_re ]]; do
+      hex=${BASH_REMATCH[1]}
+      ch=$(_utf8_from_hex "$hex") || { tp=""; break; }
+      [[ $ch == '\' ]] && ch=$sep
+      tp=${tp//"\\u$hex"/"$ch"}
+    done
     if [[ $tp == *\\u* ]]; then
       tp=""
     else
@@ -53,6 +63,23 @@ _json_path_field() {  # $1 = JSON, $2 = field name -> the string value as a "/" 
     fi
   fi
   printf '%s' "$tp"
+}
+
+# $1 = four hex digits -> that code point as UTF-8 bytes; fails on a control
+# character or a UTF-16 surrogate half (an emoji arrives as a pair).
+_utf8_from_hex() {
+  local c=$((16#$1)) f
+  (( c >= 0x20 )) || return 1
+  (( c < 0xD800 || c > 0xDFFF )) || return 1
+  if (( c < 0x80 )); then
+    printf -v f '\\x%02x' "$c"
+  elif (( c < 0x800 )); then
+    printf -v f '\\x%02x\\x%02x' $((0xC0 | c >> 6)) $((0x80 | (c & 0x3F)))
+  else
+    printf -v f '\\x%02x\\x%02x\\x%02x' $((0xE0 | c >> 12)) $((0x80 | ((c >> 6) & 0x3F))) $((0x80 | (c & 0x3F)))
+  fi
+  # shellcheck disable=SC2059  # f holds only \xHH escapes built above
+  printf "$f"
 }
 
 _transcript_path_from_json() { _json_path_field "${1:-}" transcript_path; }

@@ -1,5 +1,23 @@
 # Changelog
 
+## v6.30.0 — 2026-12-19 — the write guard stops refusing reads and stops passing escaped paths
+
+**Changed**
+- **A shell command that only reads memory files passes unscanned.** The guard scanned a whole Bash / PowerShell event as soon as a memory file was named anywhere in it, so `wc -l SESSION.md; echo <token> > /tmp/x` was refused for a value that never reaches memory. The command is now cut into parts at `|`, `;`, `&` and line ends; when every part that names a memory file starts with a known reader (`cat`, `head`, `tail`, `wc`, `grep`, `rg`, `ls`, `diff`, `echo`, `sed` / `awk` without `-i` or a `w` command, `git status` / `diff` / `log` / `show` / `blame` / `add` / `commit`, `Get-Content`, `Select-String`, `Test-Path`, `Measure-Object` and a few more) and holds no `>` other than `2>/dev/null`, `>$null` or `2>&1` and no `$(…)`, the call passes. A heredoc, a process substitution, a backtick or an interpreter (`python`, `node`, `perl`, `bash`, `pwsh` and the like) anywhere in the command sends the whole call to the scan, since its lines are then not plain commands. Anything else is scanned as before, an unknown command, a `cd` into a memory folder and `git config -f` included.
+
+**Fixed**
+- **A `Write` whose path carried a `\uXXXX` escape passed unscanned.** `_json_path_field` could not decode the escape and returned nothing, and the guard read "no path" as "not a memory file". It now decodes `\uXXXX` to UTF-8 by hand (printf's own `\u` depends on the locale, and hooks run under a byte one), so such a `SESSION.md` keeps its `<private>` allowance and its marked-line check. An escape it cannot take (a surrogate pair, a control character) gives no path, and then the text is scanned instead of let through. `transcript_path` goes through the same function, so a transcript under a non-Latin folder now yields its slug instead of the formula fallback.
+
+**Docs**
+- README: what the guard does not see — a `cd` and a relative path, a path in a variable, a write by `python` / `perl -i` / `cp` / `mv`, a value that exists only at run time, tools outside the matcher — and that the doctor scans for these after the fact.
+- IDEAS: shellcheck in the local loop moved to *Rejected* (a dev dependency for a repository whose users need none; CI runs it).
+
+**Tests**
+- 5 new (382 in all): reads that pass with a token elsewhere in the command; writes that are still refused (a redirect, a `cd` into a memory folder, a heredoc, `$(python …)` inside a read, `sed -i` and `sed … w`, `git config -f`, an unknown command); a `Write` to an escaped path judged by the decoded one; one it cannot decode refused; the decoder under `LC_ALL=C`. One changed: a `\uXXXX` in `transcript_path` now gives the transcript slug.
+
+**Upgrade note**
+- Nothing to run.
+
 ## v6.29.0 — 2026-12-18 — the secret scan sees short passwords
 
 **Added**
