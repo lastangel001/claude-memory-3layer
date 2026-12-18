@@ -51,6 +51,61 @@ scan_text() {  # $1 = text; scanned from stdin
   [ "$status" -eq 0 ]
 }
 
+@test "a short password with special characters is found, whatever the keyword" {
+  local t
+  for t in 'PGPASSWORD=Xy7#kq!2zz' \
+           'password: "Tr0ub4d&r"' \
+           'DB_PWD=Abc!2345' \
+           'db password: `Hun7er!!`' \
+           'пароль: Qwe!2345x' \
+           'Пароль = zZ9#zZ9#'; do
+    scan_text "$t"
+    [ "$status" -eq 1 ] || { echo "not found: $t" >&2; return 1; }
+    [[ "$output" == *": password"* ]] || { echo "wrong kind for $t: $output" >&2; return 1; }
+    [[ "$output" != *"${t#*[:=]}"* ]]
+  done
+}
+
+@test "a mixed-case password is not taken for a variable name" {
+  # The keyword is matched without regard to case; the name filter must not be.
+  scan_text 'Password=AbCdEfGhK1'
+  [ "$status" -eq 1 ]; [[ "$output" == *": password"* ]]
+}
+
+@test "references, paths, calls, masks, names and plain words after password pass" {
+  local t
+  for t in 'password=${DB_PASS}' \
+           'password: %PASS_123%' \
+           'password: <your-password-1>' \
+           'password: {{ vault_db_pass_1 }}' \
+           'password: see-the-team-vault' \
+           'password: changeme' \
+           'password=Field(min_length=8)' \
+           'password = os.environ[DB_PASS_1]' \
+           'password: /run/secrets/db1' \
+           'password: ********' \
+           'DB_PASSWORD=MY_DB_PASS_2' \
+           'password_min_length=12345678'; do
+    scan_text "$t"
+    [ "$status" -eq 0 ] || { echo "flagged: $t -> $output" >&2; return 1; }
+  done
+}
+
+@test "newer GitLab token prefixes are recognised" {
+  local p
+  for p in gldt glrt glrtr glptt glft glcbt gljsrt glimt glagent glwt glsoat glffct gloas; do
+    scan_text "token $p-AbCdEfGhIjKlMnOpQrStUv12"
+    [[ "$output" == *"gitlab-token"* ]] || { echo "not recognised: $p" >&2; return 1; }
+  done
+}
+
+@test "a stray NUL byte does not stop the scan" {
+  printf 'note\0with a NUL\ntoken %s\n' "$(fake_token)" > "$WORK_DIR/.sample"
+  run bash -c "bash '$REPO_ROOT/bin/secret-scan.sh' - < '$WORK_DIR/.sample'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"github-token"* ]]
+}
+
 @test "a URL with a variable in place of the password is not a secret" {
   scan_text 'db: postgres://app:${DB_PASSWORD}@db.internal/main'
   [ "$status" -eq 0 ]

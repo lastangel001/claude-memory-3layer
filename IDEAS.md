@@ -117,6 +117,7 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] The transcript export writes a completion stamp, and `doctor.sh` flags a project whose export was kicked off and did not finish (v6.26.0)
 - [x] `vault-doctor.sh --fix` leaves the stale session's goal and next step in `project.md` `## Timeline` before the wipe (v6.27.0)
 - [x] The write guard asks before a `Write`, `Edit` / `MultiEdit` or a shell overwrite drops a `[user YYYY-MM-DD]` line (v6.28.0)
+- [x] A `password` kind for short passwords with special characters, GitLab tokens by every documented prefix, the scan under `LC_ALL=C grep -a` (v6.29.0)
 
 ---
 
@@ -149,12 +150,6 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 #### L/S — shellcheck in the local loop
 
 shellcheck is CI-only, so a lint warning costs a push and a red run: twice now it was `SC2154` on a variable set by a sourced library, and each time the tests never ran on that job. `.githooks/pre-commit` could run it when it is on PATH and say plainly when it is not, and INSTALL.md could name the one-line install per platform. Blocked on nothing but a decision whether a dev dependency is worth documenting for a repo whose users need none.
-
-#### M/S — Passwords the secret patterns do not see
-
-**What:** `assigned-secret` wants 20 or more characters from letters, digits and `+_=-` after the keyword, so a database password of ten characters with a `!` or `#` in it passes — checked: a made-up value after `PGPASSWORD=` is not flagged. Add a `password` kind: after `password`, `passwd` or a name that ends in `_pwd`, eight or more characters, special characters included; a value that starts with `$`, `%`, `<` or `{` is a reference to a variable, not a password. Also worth a look in the same pass: the newer GitLab token prefixes, and `LC_ALL=C grep -a` so the scan does not depend on the locale or stop at a stray byte.
-**Why:** the guard promises that a secret nobody marked does not reach a memory file; short passwords are the commonest kind in notes about a stand or a database.
-**How:** one more pattern in `bin/lib/secret-patterns.sh`, decided in bash like the existing kind; every new or loosened pattern gets a test for a made-up hit and one for a look-alike that must pass (a variable reference such as `${NAME}`, a word with no digit, a call like `Field(min_length=8)`, a path). One trap, met in the package that has this kind: the keyword is matched without regard to case, the filter "the value looks like a variable name" must not be — with `nocasematch` still on, a mixed-case password is taken for a name and passes. `_secret_scan_stream` switches it off before the filter today; the new kind must sit after that line, with a test on a mixed-case made-up value.
 
 #### L/S — The write guard refuses a command that only reads a memory file
 
