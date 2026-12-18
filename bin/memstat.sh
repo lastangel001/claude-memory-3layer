@@ -13,6 +13,8 @@ CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 # Resolved relative to this script so it works both from the repo and installed.
 # shellcheck source=lib/paths.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
+# shellcheck source=lib/slug.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/slug.sh"   # _char_cut
 _augment_node_path
 export QMD_LLAMA_GPU="${QMD_LLAMA_GPU:-none}"
 
@@ -166,7 +168,7 @@ render() {
     [[ -f "$p" ]] || continue
     # GNU stat, then BSD/macOS stat.
     local mt; mt=$(stat -c %Y "$p" 2>/dev/null || stat -f %m "$p" 2>/dev/null || echo 0)
-    local lastline; lastline=$(grep -vE '^\s*$|\[?\?25|^\[2K' "$p" 2>/dev/null | tail -1 | tr -d '\r' | cut -c1-58)
+    local lastline; lastline=$(grep -vE '^\s*$|\[?\?25|^\[2K' "$p" 2>/dev/null | tail -1 | tr -d '\r' | _char_cut 58)
     printf '  %s%-22s%s %s ago  %s%s%s\n' "$c_dim" "$lg" "$c_reset" "$(human_age $((now - mt)))" "$c_dim" "$lastline" "$c_reset"
   done
   echo ""

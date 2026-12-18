@@ -202,7 +202,7 @@ _show_hits() {  # stdin: "score<TAB>path" lines; $1 = max files
       rg -n -i -F -m 3 --no-messages "${args[@]}" -- "$path" 2>/dev/null
     else
       grep -n -i -m 3 "${gargs[@]}" -- "$path" 2>/dev/null
-    fi | cut -c1-240 | sed 's/^/    /'
+    fi | _char_cut 240 | sed 's/^/    /'
     printf '\n'
   done
   return 0

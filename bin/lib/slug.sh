@@ -419,6 +419,26 @@ _char_len() {
   printf '%s\n' "${#_cl_s}"
 }
 
+# Cut each line of stdin to $1 characters (UTF-8), appending $2 to a line that
+# was cut. Counted in bytes under LC_ALL=C, skipping continuation bytes, so the
+# result is the same under any locale and never splits a letter: `cut -c` and
+# awk substr() count bytes under a byte locale and gave Cyrillic half the room.
+_char_cut() {
+  LC_ALL=C awk -v max="${1:-240}" -v tail="${2:-}" '
+    BEGIN { cont = "[" sprintf("%c", 128) "-" sprintf("%c", 191) "]" }
+    {
+      if (length($0) <= max) { print; next }
+      n = 0; out = ""; len = length($0)
+      for (i = 1; i <= len; i++) {
+        c = substr($0, i, 1)
+        if (c !~ cont && ++n > max) break
+        out = out c
+      }
+      if (i <= len) out = out tail
+      print out
+    }'
+}
+
 # --- The latest Timeline lines of a project.md (v6.25.1) ----------------------
 # Print the $2 (default 5) latest bullet lines of the Timeline section of the
 # file $1, the oldest of them first. The section runs from a `# Timeline` or

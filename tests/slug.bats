@@ -198,6 +198,16 @@ teardown() {
   [ "${lines[${#lines[@]}-1]}" = "20" ]
 }
 
+@test "_char_cut: cuts at characters, not bytes, whatever the locale; the tail marks a cut line only" {
+  run bash -c 'source "$1"; printf "абвгдеёжзи\nshort\nабвгд\nаб中cdef\n" | _char_cut 5 " [...]"' _ "$REPO_ROOT/bin/lib/slug.sh"
+  [ "${lines[0]}" = "абвгд [...]" ]
+  [ "${lines[1]}" = "short" ]
+  [ "${lines[2]}" = "абвгд" ]
+  [ "${lines[3]}" = "аб中cd [...]" ]
+  run env LC_ALL=C bash -c 'source "$1"; printf "абвгдеёжзи\n" | _char_cut 3' _ "$REPO_ROOT/bin/lib/slug.sh"
+  [ "$output" = "абв" ]
+}
+
 @test "_char_len: leaves the caller's locale alone" {
   before="${LC_ALL-unset}"
   _char_len "привет" >/dev/null

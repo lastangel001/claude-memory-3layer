@@ -373,7 +373,7 @@ bin/lib/paths.sh                — shared PATH augmentation for Node/npm toolin
 bin/lib/validate-json.sh        — shared JSON validator (python3 → node → jq; sourced by install/doctor/merge/hook)
 migrate.sh                      — mechanical HTML-comment → YAML frontmatter migration (pre-AI step)
 settings.snippet.json           — hooks block for ~/.claude/settings.json (SessionStart + PreCompact + PostToolUse + UserPromptSubmit + PreToolUse)
-tests/                          — bats-core test suite (382 cases: hooks, write guard, secret scan, marked lines, remote key, memory eval, compaction path, recall and scope, slug resolver, install/settings migration, doctor, migrate, codemap, gen-index, vault-doctor, protocol budget)
+tests/                          — bats-core test suite (384 cases: hooks, write guard, secret scan, marked lines, remote key, memory eval, compaction path, recall and scope, slug resolver, install/settings migration, doctor, migrate, codemap, gen-index, vault-doctor, protocol budget)
 .githooks/pre-commit            — opt-in dev hook: runs bats + nudges on missing CHANGELOG (git config core.hooksPath .githooks)
 .github/workflows/ci.yml        — CI: bash -n + shellcheck + bats + index --check on ubuntu + windows (Git Bash)
 IDEAS.md                        — prioritised backlog of future enhancements

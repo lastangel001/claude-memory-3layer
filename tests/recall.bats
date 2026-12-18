@@ -220,11 +220,24 @@ seed_timelines() {
 # --- plain-grep path (no ripgrep on PATH) ---
 
 # A PATH that still has the basic tools but no `rg`.
+# PATH with ripgrep hidden. A directory that holds rg is replaced by a shadow
+# of links to everything else in it: dropping it outright would drop bash too
+# where rg lives in /usr/bin.
 path_without_rg() {
-  local d out=""
+  local d f out="" k=0 shadow
   IFS=':' read -r -a _dirs <<< "$PATH"
   for d in "${_dirs[@]}"; do
-    [[ -x "$d/rg" || -x "$d/rg.exe" ]] && continue
+    if [[ -x "$d/rg" || -x "$d/rg.exe" ]]; then
+      k=$((k + 1)); shadow="$BATS_TEST_TMPDIR/norg$k"
+      if [[ ! -d "$shadow" ]]; then
+        mkdir -p "$shadow"
+        for f in "$d"/*; do
+          case "${f##*/}" in rg|rg.exe) continue ;; esac
+          ln -s "$f" "$shadow/${f##*/}" 2>/dev/null || true
+        done
+      fi
+      d="$shadow"
+    fi
     out="${out:+$out:}$d"
   done
   printf '%s' "$out"

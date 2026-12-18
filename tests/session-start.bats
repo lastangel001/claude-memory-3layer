@@ -1062,6 +1062,21 @@ init_repo_on() {  # $1 = branch
   grep -q 'brief=over-cap' "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
 }
 
+@test "brief: a Timeline line is cut at 240 characters, not 240 bytes" {
+  local short long
+  short="- 2026-12-01: $(printf 'ж%.0s' $(seq 1 200)) КОНЕЦ-КОРОТКОЙ"   # 229 chars, over 400 bytes
+  long="- 2026-12-02: $(printf 'ы%.0s' $(seq 1 300)) КОНЕЦ-ДЛИННОЙ"
+  printf '# Проект\n## Brief\nx\n## Timeline\n%s\n%s\n' "$short" "$long" | make_project
+  export LC_ALL=C
+  run_hook
+  unset LC_ALL
+  [ "$status" -eq 0 ]
+  json_is_valid "$output"
+  [[ "$output" == *"КОНЕЦ-КОРОТКОЙ"* ]]
+  [[ "$output" != *"КОНЕЦ-ДЛИННОЙ"* ]]
+  [[ "$output" == *"$(printf 'ы%.0s' $(seq 1 226)) [...]"* ]]
+}
+
 @test "brief: Timeline lines come from a first-level heading too, the latest by date wherever they sit" {
   make_project <<'EOF'
 # Project
