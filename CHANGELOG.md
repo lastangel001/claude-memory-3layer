@@ -1,5 +1,17 @@
 # Changelog
 
+## v6.30.2 — 2026-12-19 — a fresh export reaches the index, and a private project stays private by hand
+
+**Fixed**
+- **A fresh transcript export waited up to 6 hours for the index.** Since v6.25.2 a project is exported at most every 15 minutes, but `qmd update` ran only in the machine-wide 6-hour window, so with qmd installed a new export was invisible to `/recall` until then (the ripgrep path saw it at once). The SessionStart background block now runs `qmd update` after an export that wrote at least one file outside that window: at most one per project per export interval, none when the export found nothing new. The hook journal notes it as `qmd-update-after-export=rc…`.
+- **`transcript-export.sh <slug>` run by hand from another folder exported a project that had opted out.** It looked for `.claude-private` in `$PWD` only, which is the project root when the hook runs it and anything at all by hand. It now also asks the folder recorded as `cwd:` in that project's `SESSION.md`; either one opting out is enough.
+
+**Tests**
+- 2 new (386 in all): an export inside the 6-hour window updates the index and a start that exports nothing does not (a stub `qmd`, with the npm folders kept off PATH so a real one is not called); `.claude-private` in the recorded `cwd` skips an export started from another folder.
+
+**Upgrade note**
+- Nothing to run. With qmd installed, expect a `qmd update` in `~/.claude/logs/qmd-refresh.log` after each export that wrote something.
+
 ## v6.30.1 — 2026-12-19 — lines are cut at characters, not bytes
 
 **Fixed**

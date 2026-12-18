@@ -121,6 +121,7 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] The write guard lets a shell command that only reads memory files through unscanned, and decodes a `\uXXXX` escape in a `Write` path instead of letting it pass (v6.30.0)
 - [x] README says what the write guard does not see: a `cd` and a relative path, a path in a variable, a write by an interpreter or `cp` / `mv`, a value that exists only at run time (v6.30.0)
 - [x] Display lines cut at characters, not bytes (`_char_cut`: memstat, recall, the SessionStart Timeline line and snapshot budget); the recall test shadows `rg` instead of dropping its directory (v6.30.1)
+- [x] An export that wrote a file runs `qmd update` outside the 6-hour window; `transcript-export.sh <slug>` asks the project's recorded `cwd` for `.claude-private` too (v6.30.2)
 
 ---
 
@@ -149,12 +150,6 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 **Why:** a long-running project's SESSION.md reached 356 KB. It accumulates finished sub-tasks, and all of it gets re-read on every compaction. Done by hand on 2026-12-01 for four projects (356/49/39/17 KB → 4–7 KB, 0 lines lost).
 
 **Blocked on:** deciding what counts as "current" needs a model. The script can do the backup, the split and the coverage check; the model chooses which lines stay.
-
-#### L/S — a fresh transcript export waits for the index; `.claude-private` is read from the current directory
-
-**What:** since v6.25.2 a project is exported at most every 15 minutes, but `qmd update` still runs once in 6 hours for the machine, so with qmd installed a new export can be invisible to `/recall` for that long (the ripgrep path sees it at once). Separately, `transcript-export.sh <slug>` decides privacy by `.claude-private` in `$PWD`: run by hand from another directory, it exports a project that opted out.
-**Why:** the first is a delay, not a loss, and running `qmd update` after every export would undo the debounce that keeps a node process from starting at each session start; the second needs a hand-typed command with a foreign slug — the hook always runs it from the project's own directory.
-**How:** let the export report whether it wrote anything and run `qmd update` only then; resolve the project root from the `cwd:` of that project's SESSION.md when a slug is given.
 
 ### Parked — sound idea, not worth its cost today
 
@@ -222,7 +217,7 @@ Requires a server, a database and a model call on every write, and promotes with
 
 ### Where things stand (2026-12)
 
-All H and M items are shipped (v6.16.0–v6.30.0). *Open* holds three items blocked outside the code (the background refresh on other platforms, PostCompact, a guided SESSION.md prune that needs a model) and one small one ready to build (the export reaching the index late). New ideas go under **Open** with what blocks them, or straight to a release.
+All H and M items are shipped (v6.16.0–v6.30.0), and the small ones ready to build since (v6.30.1–v6.30.2). *Open* holds three items blocked outside the code (the background refresh on other platforms, PostCompact, a guided SESSION.md prune that needs a model) and nothing ready to build. New ideas go under **Open** with what blocks them, or straight to a release.
 
 ### 2026-12 addition
 

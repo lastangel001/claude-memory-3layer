@@ -178,11 +178,17 @@ if [[ "$qmd_refresh_needed" == "1" || "$tx_export_needed" == "1" ]]; then
     _bg_note=""
     # Verbatim transcript export (rolling window) BEFORE qmd update so fresh
     # exports land in the same index refresh. Opt-out + privacy handled inside
-    # as well. An export outside a qmd refresh reaches the index with the next
-    # refresh (at most 6h later).
+    # as well. An export that wrote a file outside the 6h refresh triggers an
+    # index update of its own (v6.30.2): at most one per project per export
+    # interval, and none when nothing new was written.
     if [[ "$tx_export_needed" == "1" ]]; then
       bash "$CLAUDE_HOME/bin/transcript-export.sh" "$_tx_slug" >> "$_bg_log" 2>&1
       _bg_note="export=rc$?"
+      if [[ "$qmd_refresh_needed" != "1" ]] && command -v qmd >/dev/null 2>&1 \
+         && [[ -n "$(find "${_tx_marker%/*}" -maxdepth 1 -name '*.md' -newer "$_tx_marker" 2>/dev/null | head -n 1)" ]]; then
+        QMD_LLAMA_GPU="${QMD_LLAMA_GPU:-none}" qmd update >> "$_bg_log" 2>&1
+        _bg_note="${_bg_note} qmd-update-after-export=rc$?"
+      fi
     fi
     if [[ "$qmd_refresh_needed" == "1" ]]; then
       if command -v qmd >/dev/null 2>&1; then

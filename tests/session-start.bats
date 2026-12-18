@@ -743,6 +743,38 @@ tx_setup() {  # a project with one session file; the export script installed
   [ ! -f "$TEST_CLAUDE_HOME/.qmd-last-refresh-done" ]
 }
 
+qmd_stub() {  # a qmd that leaves a trace of each call. The hook puts the npm
+              # folders first on PATH: callers empty APPDATA / USERPROFILE / HOME
+              # so a real qmd there is not the one that runs.
+  QMD_STUB_DIR="$(mktemp -d)"
+  cat > "$QMD_STUB_DIR/qmd" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$QMD_STUB_DIR/calls"
+EOF
+  chmod +x "$QMD_STUB_DIR/qmd"
+}
+
+@test "an export that wrote a file inside the 6h window updates the index; one that wrote nothing does not" {
+  tx_setup
+  qmd_stub
+  date +%s > "$TEST_CLAUDE_HOME/.qmd-last-refresh"
+  run bash -c "APPDATA= USERPROFILE= HOME='$WORK_DIR' PATH='$QMD_STUB_DIR':\"\$PATH\" bash '$REPO_ROOT/hooks/session-start.sh' < '$WORK_DIR/.in.json'"
+  [ "$status" -eq 0 ]
+  json_is_valid "$output"
+  wait_for_file "$QMD_STUB_DIR/calls"
+  grep -q '^update' "$QMD_STUB_DIR/calls"
+  [ ! -f "$TEST_CLAUDE_HOME/.qmd-last-refresh-done" ]
+  # Next window: the export is current, nothing is written, no index update.
+  rm -f "$QMD_STUB_DIR/calls" "$TX_PROJ/memory/raw/transcripts/.last-export"
+  touch "$TX_PROJ/memory/raw/transcripts/abc.md"
+  run bash -c "APPDATA= USERPROFILE= HOME='$WORK_DIR' PATH='$QMD_STUB_DIR':\"\$PATH\" bash '$REPO_ROOT/hooks/session-start.sh' < '$WORK_DIR/.in.json'"
+  [ "$status" -eq 0 ]
+  wait_for_file "$TX_PROJ/memory/raw/transcripts/.last-export-done"
+  sleep 2
+  [ ! -e "$QMD_STUB_DIR/calls" ]
+  rm -rf "$QMD_STUB_DIR"
+}
+
 @test "a start inside the project's own export window does not export again" {
   tx_setup
   date +%s > "$TEST_CLAUDE_HOME/.qmd-last-refresh"

@@ -42,12 +42,6 @@ log() {
 # Opt-out flag file.
 [[ -f "$CLAUDE_HOME/.transcript-export-disabled" ]] && exit 0
 
-# Privacy: project opted out of memory capture entirely.
-if [[ -f "$PWD/.claude-private" ]]; then
-  log "skipped (.claude-private present in $PWD)"
-  exit 0
-fi
-
 if [[ -n "${1:-}" ]]; then
   slug="$1"
 else
@@ -59,6 +53,18 @@ fi
 proj_dir="$CLAUDE_HOME/projects/$slug"
 out_dir="$proj_dir/memory/raw/transcripts"
 [[ -d "$proj_dir" ]] || exit 0
+
+# Privacy: project opted out of memory capture entirely. The hook runs this
+# from the project's own folder, so $PWD is its root; a slug given by hand may
+# come from anywhere, so the folder recorded as `cwd:` in that project's
+# SESSION.md is asked as well. Either one opting out is enough.
+_rec_cwd=$(sed -n 's/^[[:space:]]*cwd:[[:space:]]*//p' "$proj_dir/memory/SESSION.md" 2>/dev/null | head -n1 | tr -d '\r' || true)
+for _root in "$PWD" "$_rec_cwd"; do
+  if [[ -n "$_root" && -f "$_root/.claude-private" ]]; then
+    log "skipped (.claude-private present in $_root)"
+    exit 0
+  fi
+done
 
 # Pick a JSON-capable interpreter. _cmd_runs probes that it actually EXECUTES
 # (not just present on PATH) — the Windows Store python3 stub passes `command -v`
