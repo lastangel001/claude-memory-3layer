@@ -88,6 +88,22 @@ EOF
   [ ! -e "$PROJ_DIR/memory/raw/transcripts/sess-1.md" ]
 }
 
+@test "a slug given by hand from another folder: .claude-private in the project's recorded cwd still skips" {
+  make_jsonl
+  local root="$WORK_DIR/private-repo"
+  mkdir -p "$root" "$PROJ_DIR/memory"
+  touch "$root/.claude-private"
+  printf -- '---\ncwd: %s\n---\n\n# Goal\nx\n' "$root" > "$PROJ_DIR/memory/SESSION.md"
+  cd "$WORK_DIR"
+  run env CLAUDE_HOME="$TEST_CLAUDE_HOME" bash "$REPO_ROOT/bin/transcript-export.sh" "$SLUG"
+  [ "$status" -eq 0 ]
+  [ ! -e "$PROJ_DIR/memory/raw/transcripts/sess-1.md" ]
+  # A recorded cwd without the file does not block the export.
+  rm -f "$root/.claude-private"
+  run env CLAUDE_HOME="$TEST_CLAUDE_HOME" bash "$REPO_ROOT/bin/transcript-export.sh" "$SLUG"
+  [ -s "$PROJ_DIR/memory/raw/transcripts/sess-1.md" ]
+}
+
 @test "incremental: unchanged jsonl is not re-exported" {
   make_jsonl
   cd "$WORK_DIR"
