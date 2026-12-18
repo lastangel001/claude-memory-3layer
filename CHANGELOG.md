@@ -1,5 +1,16 @@
 # Changelog
 
+## v6.27.0 — 2026-12-18 — the doctor leaves a Timeline line before it wipes a stale session
+
+**Added**
+- **`vault-doctor.sh --fix` writes the stale session's goal and next step to `## Timeline` before the wipe.** The wipe kept only a `.bak` copy, which `/recall --timeline` never reads, so the last goal and the step planned next dropped out of the dated work log, and a housekeeping pass had to write those lines by hand first. Now `--fix` appends `- <date>: <goal> — next: <next step> (closed stale Nd)` to the Timeline of that project's `project.md`: the date is the session's `last_updated`, the goal is the first line under `# Goal`, the next step is the `next:` line under `# State` (left out when there is none). The file is the one the hooks would read for the session's `cwd:` — the remote-keyed one first — or the one next to SESSION.md when the folder is gone or has no remote; a missing file or section is created, and the line goes after the last line of the section, before the next heading. If the line cannot be written, the session is not wiped and the doctor says so. Without `--fix` nothing is written.
+
+**Tests**
+- 5 new (362 in all): the line with goal, next step and age in a new file; at the end of an existing Timeline, before the next section; a section added to a file that has none; nothing written without `--fix`; the remote-keyed `project.md` chosen over the path-keyed one.
+
+**Upgrade note**
+- Nothing to run. The next `vault-doctor.sh --fix` writes the Timeline lines; a session wiped earlier keeps only its `.bak`.
+
 ## v6.26.0 — 2026-12-17 — a closed session keeps what outlives its task, and the doctor sees an export that does not finish
 
 **Added**

@@ -115,6 +115,7 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] `vault-doctor.sh` reports a session whose project folder is not there — memory nothing loads any more (v6.25.4)
 - [x] A closed session keeps the open questions that outlive its task, under `# Carried over` (v6.26.0)
 - [x] The transcript export writes a completion stamp, and `doctor.sh` flags a project whose export was kicked off and did not finish (v6.26.0)
+- [x] `vault-doctor.sh --fix` leaves the stale session's goal and next step in `project.md` `## Timeline` before the wipe (v6.27.0)
 
 ---
 
@@ -135,14 +136,6 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 **What:** a PostCompact hook whose input carries `compact_summary`; save it next to SESSION.md.
 
 **Blocked on:** the hooks docs give no version for the event and are silent on how an older Claude Code treats an unknown event name in `settings.json`. The transcript already holds the summary. Ship behind a version check, or once the minimum supported Claude Code version is known to have the event.
-
-#### M/S — `vault-doctor --fix`: leave a Timeline line before wiping
-
-**What:** before `--fix` resets a stale SESSION.md to the template, append `- <date>: <Goal> — <State → next> (closed stale Nd)` to `## Timeline` in that project's `project.md`, creating the file or section if it is missing.
-
-**Why:** today the wipe leaves only a `.bak` copy, which `/recall --timeline` never sees. The last goal and the planned next step drop out of the dated work log. In a 2026-12-01 housekeeping pass these lines were written by hand for four sessions before running `--fix`.
-
-**Blocked on:** nothing. Ready for the next release.
 
 #### M/M — Oversized SESSION.md: a guided prune instead of a bare warning
 

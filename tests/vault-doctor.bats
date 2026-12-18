@@ -103,6 +103,73 @@ mk_nested_session() {  # $1 = slug, $2 = last_updated, $3 = status, $4 = cwd (de
   ls "$sf".bak-* >/dev/null
 }
 
+# --- --fix leaves a Timeline line before the wipe ---
+
+mk_goal_session() {  # $1 = slug, $2 = last_updated, $3 = cwd (default: a path that is not there)
+  local d="$TEST_HOME/projects/$1/memory"
+  mkdir -p "$d"
+  printf -- '---\nlast_updated: %s\ncwd: %s\n---\n\n# Goal\n\n- Teach the parser nested lists\n\n# State\n- branch: feat/lists\n- next: add the indent test\n\n# Decisions\n' \
+    "$2" "${3:-C:/some/$1}" > "$d/SESSION.md"
+  printf '%s' "$d/SESSION.md"
+}
+
+@test "vault-doctor --fix writes the goal and next step to Timeline before the wipe" {
+  lu="$(iso_ago $((40*86400)))"
+  sf="$(mk_goal_session "C--tl-new" "$lu")"
+  pf="$TEST_HOME/projects/C--tl-new/memory/project.md"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh" --fix
+  [ "$status" -eq 0 ]
+  grep -q 'wiped by vault-doctor' "$sf"
+  grep -q '^## Timeline$' "$pf"
+  grep -qxF -- "- ${lu:0:10}: Teach the parser nested lists — next: add the indent test (closed stale 40d)" "$pf"
+  [[ "$output" == *"Timeline in $pf"* ]]
+}
+
+@test "vault-doctor --fix appends at the end of an existing Timeline, before the next section" {
+  lu="$(iso_ago $((40*86400)))"
+  mk_goal_session "C--tl-mid" "$lu" >/dev/null
+  pf="$TEST_HOME/projects/C--tl-mid/memory/project.md"
+  printf '# Project: mid\n\n## Timeline\n\n- 2026-01-01: older work\n\n## Notes\n\n- keep me\n' > "$pf"
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh" --fix
+  [ "$status" -eq 0 ]
+  run grep -n '' "$pf"
+  [[ "${lines[4]}" == "5:- 2026-01-01: older work" ]]
+  [[ "${lines[5]}" == "6:- ${lu:0:10}: Teach the parser nested lists"* ]]
+  [[ "${lines[7]}" == "8:## Notes" ]]
+  [[ "${lines[9]}" == "10:- keep me" ]]
+}
+
+@test "vault-doctor --fix adds a Timeline section to a project.md that has none" {
+  mk_goal_session "C--tl-nosec" "$(iso_ago $((40*86400)))" >/dev/null
+  pf="$TEST_HOME/projects/C--tl-nosec/memory/project.md"
+  printf '# Project: nosec\n\n## Brief\n\n- a fact' > "$pf"   # no final newline
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh" --fix
+  [ "$status" -eq 0 ]
+  grep -qx -- '- a fact' "$pf"
+  grep -qx '## Timeline' "$pf"
+  tail -n1 "$pf" | grep -q 'Teach the parser nested lists'
+}
+
+@test "vault-doctor without --fix writes no Timeline line" {
+  mk_goal_session "C--tl-dry" "$(iso_ago $((40*86400)))" >/dev/null
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh"
+  [ ! -e "$TEST_HOME/projects/C--tl-dry/memory/project.md" ]
+}
+
+@test "vault-doctor --fix writes the Timeline line to the remote-keyed project.md the hooks read" {
+  repo="$WORK_DIR/widget"
+  git init -q "$repo"
+  git -C "$repo" remote add origin https://example.com/acme/widget.git
+  rd="$TEST_HOME/projects/git-example-com--acme--widget/memory"
+  mkdir -p "$rd"
+  printf '# Project: widget\n\n## Timeline\n\n- 2026-01-01: older work\n' > "$rd/project.md"
+  mk_goal_session "C--tl-remote" "$(iso_ago $((40*86400)))" "$repo" >/dev/null
+  run env CLAUDE_HOME="$TEST_HOME" bash "$REPO_ROOT/bin/vault-doctor.sh" --fix
+  [ "$status" -eq 0 ]
+  tail -n1 "$rd/project.md" | grep -q 'Teach the parser nested lists'
+  [ ! -e "$TEST_HOME/projects/C--tl-remote/memory/project.md" ]
+}
+
 # --- a session whose project folder is gone ---
 
 mk_cwd_session() {  # $1 = slug, $2 = cwd, $3 = status
