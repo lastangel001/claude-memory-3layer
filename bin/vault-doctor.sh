@@ -23,8 +23,10 @@
 #
 # Usage:
 #   bash ~/.claude/bin/vault-doctor.sh              # report only
-#   bash ~/.claude/bin/vault-doctor.sh --fix        # also wipe stale SESSION.md, remove
-#                                                   # transcript exports past their window
+#   bash ~/.claude/bin/vault-doctor.sh --fix        # also wipe stale SESSION.md (its goal and
+#                                                   # next step go to project.md ## Timeline
+#                                                   # first), remove transcript exports past
+#                                                   # their window
 #   bash ~/.claude/bin/vault-doctor.sh --stale-days 60
 #
 # Exit: 0 if no failures, 1 if any hard failure (broken link).
@@ -104,6 +106,65 @@ _checkable_path() {
   [[ $_vd_windows -eq 1 && "$1" =~ ^[A-Za-z]:[/\\] ]] && return 0
   return 1
 }
+
+# The text of a SESSION.md section: lines after `# <name>` up to the next
+# `# ` heading, fenced blocks included as text. CR stripped.
+_session_section() {
+  tr -d '\r' < "$1" 2>/dev/null | awk -v want="# $2" '
+    $0 == want || index($0, want " ") == 1 { on = 1; next }
+    on && /^# / { exit }
+    on { print }'
+}
+
+# The project.md a stale session's Timeline line goes to: the one the hooks
+# would pick for its cwd (remote key first), else the file next to SESSION.md.
+# Run in a subshell: the resolver sets globals the later checks use.
+_stale_project_file() {  # $1 = memory dir of the session, $2 = its cwd
+  local _pf=""
+  if declare -F _resolve_project_file >/dev/null 2>&1 && _checkable_path "$2" && [[ -d "$2" ]]; then
+    # shellcheck disable=SC2034  # project_dir is read by _resolve_project_file
+    _pf=$( project_dir="$(dirname "$1")"; _resolve_project_file "$2" >/dev/null 2>&1; printf '%s' "${project_file:-}" )
+  fi
+  [[ -n "$_pf" ]] || _pf="$1/project.md"
+  printf '%s' "$_pf"
+}
+
+# Append one bullet line to the Timeline section of project.md $1, creating the
+# file or the section when missing. The line goes after the section's last
+# non-blank line (a `# Timeline` or `## Timeline` heading, up to the next
+# heading of the same or a higher level; fenced blocks do not count).
+_timeline_append() {  # $1 = project.md, $2 = the line (with "- ")
+  local _f="$1" _line="$2" _name _tmp
+  if [[ ! -f "$_f" ]]; then
+    mkdir -p "$(dirname "$_f")" || return 1
+    _name=$(basename "$(dirname "$(dirname "$_f")")")
+    printf '# Project: %s\n\n## Timeline\n\n%s\n' "$_name" "$_line" > "$_f" || return 1
+    return 0
+  fi
+  _tmp="$_f.tmp-$$"
+  tr -d '\r' < "$_f" | awk -v add="$_line" '
+    { buf[++n] = $0 }
+    END {
+      fence = 0; on = 0; end = 0; head = 0
+      for (i = 1; i <= n; i++) {
+        s = buf[i]
+        if (s ~ /^```/) fence = !fence
+        if (!on && !fence && s ~ /^##? Timeline/) { on = 1; split(s, w, " "); lvl = length(w[1]); head = i; end = i; continue }
+        if (on && !fence && s ~ /^##? /) { split(s, w, " "); if (length(w[1]) <= lvl) break }
+        if (on && s !~ /^[[:space:]]*$/) end = i
+      }
+      if (!head) {
+        for (i = 1; i <= n; i++) print buf[i]
+        if (n > 0 && buf[n] !~ /^[[:space:]]*$/) print ""
+        print "## Timeline"; print ""; print add
+        exit
+      }
+      for (i = 1; i <= n; i++) {
+        print buf[i]
+        if (i == end) { if (end == head) print ""; print add }
+      }
+    }' > "$_tmp" && mv "$_tmp" "$_f" || { rm -f "$_tmp"; return 1; }
+}
 shopt -s nullglob
 for sf in "$CLAUDE_HOME/projects"/*/memory/SESSION.md; do
   _any_session=1
@@ -134,13 +195,25 @@ for sf in "$CLAUDE_HOME/projects"/*/memory/SESSION.md; do
     age_days=$(( (_now - lu_epoch) / 86400 ))
     if [[ $FIX -eq 1 ]]; then
       cwd=$(_fm_get "$sf" cwd); [[ -z "$cwd" ]] && cwd="(unknown)"
+      # The dated work log keeps what the wipe drops: the last goal and the
+      # step that was planned next (`/recall --timeline` never reads a .bak).
+      _tl_goal=$(_session_section "$sf" Goal | sed -n '/[^[:space:]]/{s/^[[:space:]]*[-*][[:space:]]*//;s/[[:space:]]*$//;p;q;}')
+      [[ -n "$_tl_goal" ]] || _tl_goal="(no goal recorded)"
+      _tl_next=$(_session_section "$sf" State | sed -n 's/^[[:space:]]*[-*][[:space:]]*[Nn]ext:[[:space:]]*//p' | head -n1 | sed 's/[[:space:]]*$//')
+      if [[ "$lu" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2}) ]]; then _tl_date="${BASH_REMATCH[1]}"; else _tl_date=$(date +%Y-%m-%d); fi
+      _tl_line="- ${_tl_date}: ${_tl_goal}${_tl_next:+ — next: ${_tl_next}} (closed stale ${age_days}d)"
+      _tl_file=$(_stale_project_file "$(dirname "$sf")" "$cwd")
+      if ! _timeline_append "$_tl_file" "$_tl_line"; then
+        warn "$proj: could not write the Timeline line to $_tl_file — SESSION.md left as it is"
+        continue
+      fi
       cp "$sf" "$sf.bak-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
       {
         printf -- '---\nlast_updated: %s\ncwd: %s\nstatus: done\ntags: [memory/l2, session]\n---\n\n' \
           "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$cwd"
         printf '# Goal\n(none — wiped by vault-doctor: stale %dd)\n' "$age_days"
       } > "$sf"
-      ok "$proj: wiped stale SESSION.md (${age_days}d old, backup kept)"
+      ok "$proj: wiped stale SESSION.md (${age_days}d old, backup kept); Timeline in $_tl_file: ${_tl_line#- }"
     else
       warn "$proj: SESSION.md stale ${age_days}d (>${STALE_DAYS}d) — run --fix to wipe to template"
     fi
