@@ -1,5 +1,17 @@
 # Changelog
 
+## v6.30.1 — 2026-12-19 — lines are cut at characters, not bytes
+
+**Fixed**
+- **Cyrillic got half the room wherever a line was cut for display.** `bin/memstat.sh` (`cut -c1-58`), `bin/recall.sh` (`cut -c1-240`) and two `awk` cuts in `hooks/session-start.sh` (a Timeline line at 240, the compaction snapshot budget of 2,200) counted bytes under the hook's byte locale, so a Cyrillic line was cut at half its length and the last letter was split (and then dropped by `iconv -c`). A new `_char_cut` in `bin/lib/slug.sh`, next to `_char_len`, cuts at characters under any locale and never splits a letter; the snapshot budget counts characters the same way.
+- **`tests/recall.bats` "works when ripgrep is absent" failed where `rg` lives in `/usr/bin`.** The test dropped every PATH directory that held `rg`, and with it `bash`. A directory that holds `rg` is now replaced by a shadow of links to everything else in it.
+
+**Tests**
+- 2 new (384 in all): `_char_cut` with Cyrillic and a CJK letter, under `LC_ALL=C` too; a Timeline line of 229 Cyrillic characters inlined whole and one of 300 cut at 240 characters with `[...]`.
+
+**Upgrade note**
+- Nothing to run.
+
 ## v6.30.0 — 2026-12-19 — the write guard stops refusing reads and stops passing escaped paths
 
 **Changed**

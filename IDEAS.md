@@ -120,6 +120,7 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] A `password` kind for short passwords with special characters, GitLab tokens by every documented prefix, the scan under `LC_ALL=C grep -a` (v6.29.0)
 - [x] The write guard lets a shell command that only reads memory files through unscanned, and decodes a `\uXXXX` escape in a `Write` path instead of letting it pass (v6.30.0)
 - [x] README says what the write guard does not see: a `cd` and a relative path, a path in a variable, a write by an interpreter or `cp` / `mv`, a value that exists only at run time (v6.30.0)
+- [x] Display lines cut at characters, not bytes (`_char_cut`: memstat, recall, the SessionStart Timeline line and snapshot budget); the recall test shadows `rg` instead of dropping its directory (v6.30.1)
 
 ---
 
@@ -154,12 +155,6 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 **What:** since v6.25.2 a project is exported at most every 15 minutes, but `qmd update` still runs once in 6 hours for the machine, so with qmd installed a new export can be invisible to `/recall` for that long (the ripgrep path sees it at once). Separately, `transcript-export.sh <slug>` decides privacy by `.claude-private` in `$PWD`: run by hand from another directory, it exports a project that opted out.
 **Why:** the first is a delay, not a loss, and running `qmd update` after every export would undo the debounce that keeps a node process from starting at each session start; the second needs a hand-typed command with a foreign slug — the hook always runs it from the project's own directory.
 **How:** let the export report whether it wrote anything and run `qmd update` only then; resolve the project root from the `cwd:` of that project's SESSION.md when a slug is given.
-
-#### L/S — `cut -c` left in display paths; recall test assumes `rg` outside `/usr/bin`
-
-**What:** `bin/memstat.sh` (`cut -c1-58`) and `bin/recall.sh` (`cut -c1-240`) still truncate by bytes, and so do two `awk` cuts in `hooks/session-start.sh` under the hook's byte locale (a Timeline line at 240, the snapshot budget of 2,200 — Cyrillic gets half of each; `iconv -c` then drops the split letter, so the JSON stays valid); `tests/recall.bats` "works when ripgrep is absent" fails on a machine where `rg` lives in `/usr/bin` (taking that directory off PATH removes `bash` too).
-**Why:** the cuts only garble the last letter of a line shown to a person — nothing validates that output — so they are cosmetic; the test failure is an environment artefact, not a product bug, but it makes `bats tests/` red locally.
-**How:** truncate with `awk` under a UTF-8 locale or in the interpreter that already reads the text; in the test, shadow `rg` with a PATH-first stub that exits 127 instead of removing its directory.
 
 ### Parked — sound idea, not worth its cost today
 
@@ -227,7 +222,7 @@ Requires a server, a database and a model call on every write, and promotes with
 
 ### Where things stand (2026-12)
 
-All H and M items are shipped (v6.16.0–v6.30.0). *Open* holds three items blocked outside the code (the background refresh on other platforms, PostCompact, a guided SESSION.md prune that needs a model) and two small ones ready to build (byte cuts in display paths, the export reaching the index late). New ideas go under **Open** with what blocks them, or straight to a release.
+All H and M items are shipped (v6.16.0–v6.30.0). *Open* holds three items blocked outside the code (the background refresh on other platforms, PostCompact, a guided SESSION.md prune that needs a model) and one small one ready to build (the export reaching the index late). New ideas go under **Open** with what blocks them, or straight to a release.
 
 ### 2026-12 addition
 
