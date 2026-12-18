@@ -38,6 +38,13 @@ denied() { [[ "$output" == *'"permissionDecision":"deny"'* ]]; }
   [[ "$output" == *"Nothing was written"* ]]
 }
 
+@test "a short password written to a memory file is refused as kind password" {
+  guard '{"tool_name":"Write","tool_input":{"file_path":"/h/projects/p/memory/project.md","content":"stand db: PGPASSWORD=Xy7#kq!2zz\n"}}'
+  denied
+  [[ "$output" == *"(password)"* ]]
+  [[ "$output" != *"Xy7#kq"* ]]
+}
+
 @test "a clean write to a memory file passes silently" {
   guard '{"tool_name":"Write","tool_input":{"file_path":"/h/memory/SESSION.md","content":"# Goal\ntoken lives in env DEPLOY_TOKEN\n"}}'
   [ "$status" -eq 0 ]

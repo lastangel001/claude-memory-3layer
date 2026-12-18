@@ -41,7 +41,7 @@ All five fail open: `set -euo pipefail` + an ERR trap that logs and exits 0 with
   Since v6.25.0 the same file answers *where `project.md` lives* (`_resolve_project_file`: the remote-keyed file if it exists, else an existing path-keyed one, else the remote key for a new file) and holds `_remote_key` / `_remote_slug` / `_remote_alias`, the stamp helpers, `_project_brief` and the scope parser.
 - `user-lines.sh` — `_user_lines_check file [accept]`: compares the `[user YYYY-MM-DD]` lines of a file with the sidecar `.<name>.user-lines` next to it.
 - `repo-config.sh` — `_task_folder repo-root branch`: reads `<repo>/.claude-memory`; rejects absolute paths, `..` and backslashes.
-- `secret-patterns.sh` — the pattern table and `_secret_scan_stream label [private_ok]`; prints `label:line: kind`, never the matched text.
+- `secret-patterns.sh` — the pattern table and `_secret_scan_stream label [private_ok]`; prints `label:line: kind`, never the matched text. One `LC_ALL=C grep -a -i -E` preselects lines; the kind is decided in bash: shaped kinds first, then `assigned-secret`, then `password` (`_secret_password_value` judges the value with `nocasematch` off).
 - `diag.sh` — `_diag hook outcome note` → `debug/hook-diag.jsonl`. Summarized by `doctor.sh`.
 - `validate-json.sh` — `_cmd_runs` / `_json_parser` (python3 → node → jq, probing that the interpreter actually executes) + JSON validation via stdin.
 - `paths.sh` — PATH augmentation for Node/npm tools under Git Bash. Every function here must return 0: it is sourced by `set -e` scripts.

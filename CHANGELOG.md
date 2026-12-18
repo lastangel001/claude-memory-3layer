@@ -1,5 +1,20 @@
 # Changelog
 
+## v6.29.0 — 2026-12-18 — the secret scan sees short passwords
+
+**Added**
+- **A `password` kind.** `assigned-secret` wants 20 or more characters from letters, digits and `+_=-`, so a ten-character database password with a `!` or `#` in it reached memory unflagged — the commonest secret in notes about a stand or a database. The new kind takes `password`, `passwd`, a name that ends in `_pwd` (`PGPASSWORD=`, `DB_PWD=`) or `пароль` / `Пароль`, then `:` or `=` and a value of eight or more characters with no space or quote, special characters included; quotes and backticks around it are allowed. Not a password: a reference (`$`, `%`, `<`, `{` first), a path (`/` first), a call or an index (`(` or `[` in it), a mask (`****`), a variable name (`MY_DB_PASS_2`), a word with neither a digit nor one of `! @ # % ^ & * ? ~`. The keyword is matched without regard to case and the value is judged with `nocasematch` off, so a mixed-case password is not taken for a variable name. The write guard refuses such a write, and `secret-scan.sh` and `vault-doctor.sh` report it, by kind only.
+- **GitLab tokens by every documented prefix.** `gitlab-token` knew `glpat-` only; it now takes the prefixes in GitLab's token overview: `gloas-`, `gldt-`, `glrt-`, `glrtr-`, `glcbt-`, `gljsrt-`, `glptt-`, `glft-`, `glimt-`, `glagent-`, `glwt-`, `glsoat-`, `glffct-`.
+
+**Fixed**
+- **A stray NUL byte stopped the scan.** grep took such text for binary and answered "Binary file matches" instead of lines, so nothing on it was reported. The preselect runs as `LC_ALL=C grep -a`, the same under any locale.
+
+**Tests**
+- 6 new (377 in all): short passwords under each keyword, Cyrillic included; a mixed-case password; twelve look-alikes that must pass; the GitLab prefixes; a NUL byte; the guard refusing a short password by kind.
+
+**Upgrade note**
+- Nothing to run. `vault-doctor.sh` and `secret-scan.sh --memory` may now report passwords already in memory files: replace the value with the name of the variable or the path of the file that holds it, or end a reviewed false positive with `secret-scan:allow`.
+
 ## v6.28.0 — 2026-12-18 — the write guard asks before a line the user asked to keep is dropped
 
 **Added**
