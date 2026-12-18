@@ -1,5 +1,19 @@
 # Changelog
 
+## v6.28.0 — 2026-12-18 — the write guard asks before a line the user asked to keep is dropped
+
+**Added**
+- **The PreToolUse guard asks before a call removes a `[user YYYY-MM-DD]` line.** Such a line was watched only after the fact: the sidecar comparison at session start reported it once it was gone, and it had to be put back from a backup or from memory. The guard now answers `permissionDecision: ask` — the user sees the lines that would go and decides — for a `Write` whose content lacks a marked line of the current file, an `Edit` or `MultiEdit` after which one is gone (the edits, `replace_all` included, are applied to the current file first, in python3 or node, with the event and the file on stdin), and a Bash or PowerShell command that overwrites `project.md` or `IDENTITY.md` (`>`, `tee` without `-a`, `sed -i`, `Set-Content`, `Out-File` without `-Append`). An append (`>>`, `tee -a`, `Add-Content`, `Out-File -Append`) passes, and so does a file named only in the command's description. The question names the lines (three at most) and the `bash ~/.claude/bin/user-lines.sh --accept <file>` to run when the user agrees, so the next session start does not report the line again. A secret is still refused outright, before this check. With jq only, `Write` is checked and `Edit` passes; with no JSON parser everything passes as before, and the after-the-fact report stays. A question is journaled as `asked tool=… user-lines=N` or `overwrite`.
+
+**Docs**
+- `.claude-docs/gotchas.md`: a backslash held in a variable must be quoted inside `${var//…}` — the entry on backslash patterns gets the case it did not cover; and a python patch that fails at `open(…, "w")` leaves an empty file.
+
+**Tests**
+- 9 new (371 in all): an Edit that drops a marked line asks and names it, one that keeps them or would not apply passes; `replace_all` and MultiEdit applied in full; Write with and without the lines; the node path; no JSON parser; a secret refused rather than asked about; shell overwrites ask, appends and reads pass; a name in the description only.
+
+**Upgrade note**
+- Nothing to run. A command that overwrites `project.md` or `IDENTITY.md` now stops for a question even when the file has no marked lines — the path cannot be resolved from the command text.
+
 ## v6.27.0 — 2026-12-18 — the doctor leaves a Timeline line before it wipes a stale session
 
 **Added**

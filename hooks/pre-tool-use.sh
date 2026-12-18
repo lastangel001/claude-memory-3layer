@@ -97,6 +97,171 @@ esac
 # JSON string escapes -> text, enough for a line-based scan of the raw event.
 _unescape() { awk '{ gsub(/\\n/, "\n"); gsub(/\\"/, "\""); gsub(/\\\//, "/"); print }'; }
 
+# --- Lines the user asked to keep ([user YYYY-MM-DD]) — v6.28.0 ---------------
+# A call that would drop one is answered with permissionDecision "ask": the
+# user sees what goes and decides. The sidecar check (bin/lib/user-lines.sh)
+# still reports after the fact what got through.
+#   Write            — every marked line of the current file must be in `content`
+#   Edit / MultiEdit — the edits are applied to the current file (replace_all
+#                      honoured) and every marked line must survive; needs
+#                      python3 or node, else the call passes as before
+#   Bash / PowerShell — an overwrite of project.md or IDENTITY.md asks, whether
+#                      or not the file holds marked lines (the path cannot be
+#                      resolved from the command text); an append passes
+# shellcheck source=../bin/lib/user-lines.sh
+[[ -f "${CLAUDE_HOME}/bin/lib/user-lines.sh" ]] && source "${CLAUDE_HOME}/bin/lib/user-lines.sh"
+[[ -n "${_USER_LINE_RE:-}" ]] || _USER_LINE_RE='\[user [0-9]{4}-[0-9]{2}-[0-9]{2}\][[:space:]]*$'
+
+# Text -> JSON string body. The pattern and the replacement are quoted: an
+# unquoted backslash from a variable is not taken literally there (bash 5.2).
+_json_esc() {
+  local s="$1" bs='\' q='"' tab=$'\t' nl=$'\n' esc_nl='\n'
+  s=${s//"$bs"/"$bs$bs"}
+  s=${s//"$q"/"$bs$q"}
+  s=${s//"$tab"/ }
+  s=${s//"$nl"/"$esc_nl"}
+  printf '%s' "$s"
+}
+
+_ask() {  # $1 = reason (plain text), $2 = journal note
+  declare -F _diag >/dev/null 2>&1 && _diag PreToolUse ok "asked tool=${tool_name} $2"
+  echo "[$(date -Iseconds)] PreToolUse asked ${tool_name}: $2" >> "$CLAUDE_HOME/debug/hook-trace.log" 2>/dev/null || true
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$(_json_esc "$1")"
+}
+
+# The text the file would hold after this Write / Edit / MultiEdit, prefixed
+# with \x01; nothing when it cannot be told (no parser, an edit that would not
+# apply). The event and the file go to the interpreter on stdin, split by NUL:
+# no path is passed to a Windows-native program.
+_text_after() {
+  local fp="$1" parser
+  if ! declare -F _json_parser >/dev/null 2>&1; then
+    # shellcheck source=../bin/lib/validate-json.sh
+    [[ -f "${CLAUDE_HOME}/bin/lib/validate-json.sh" ]] && source "${CLAUDE_HOME}/bin/lib/validate-json.sh"
+  fi
+  declare -F _json_parser >/dev/null 2>&1 || return 0
+  parser=$(_json_parser || true)
+  case "$parser" in
+    python3)
+      { printf '%s' "$input"; printf '\0'; cat "$fp"; } | GUARD_TOOL="$tool_name" python3 -c '
+import json, os, sys
+raw = sys.stdin.buffer.read()
+ev, _, cur = raw.partition(b"\0")
+try:
+    t = json.loads(ev.decode("utf-8")).get("tool_input", {}) or {}
+    cur = cur.decode("utf-8", "replace").replace("\r", "")
+    tool = os.environ.get("GUARD_TOOL", "")
+    if tool == "Write":
+        out = t.get("content")
+        if not isinstance(out, str):
+            sys.exit(0)
+    else:
+        out = cur
+        for e in ([t] if tool == "Edit" else (t.get("edits") or [])):
+            e = e or {}
+            old = (e.get("old_string") or "").replace("\r", "")
+            new = (e.get("new_string") or "").replace("\r", "")
+            if not old or old not in out:
+                sys.exit(0)
+            out = out.replace(old, new) if e.get("replace_all") else out.replace(old, new, 1)
+    sys.stdout.buffer.write(b"\x01" + out.encode("utf-8"))
+except Exception:
+    pass
+' 2>/dev/null || true ;;
+    node)
+      { printf '%s' "$input"; printf '\0'; cat "$fp"; } | GUARD_TOOL="$tool_name" node -e '
+const chunks = [];
+process.stdin.on("data", (d) => chunks.push(d));
+process.stdin.on("end", () => {
+  try {
+    const buf = Buffer.concat(chunks);
+    const i = buf.indexOf(0);
+    if (i < 0) return;
+    const t = JSON.parse(buf.subarray(0, i).toString("utf8")).tool_input || {};
+    const cur = buf.subarray(i + 1).toString("utf8").replace(/\r/g, "");
+    const tool = process.env.GUARD_TOOL || "";
+    let out;
+    if (tool === "Write") {
+      if (typeof t.content !== "string") return;
+      out = t.content;
+    } else {
+      out = cur;
+      for (let e of tool === "Edit" ? [t] : t.edits || []) {
+        e = e || {};
+        const old = (e.old_string || "").replace(/\r/g, "");
+        const nw = (e.new_string || "").replace(/\r/g, "");
+        const at = out.indexOf(old);
+        if (!old || at < 0) return;
+        out = e.replace_all ? out.split(old).join(nw) : out.slice(0, at) + nw + out.slice(at + old.length);
+      }
+    }
+    process.stdout.write("\x01" + out);
+  } catch (e) {}
+});
+' 2>/dev/null || true ;;
+    jq)
+      # Write only: applying an Edit needs literal replacement, jq has regexes.
+      [[ "$tool_name" == "Write" ]] || return 0
+      printf '%s' "$input" | jq -r '"\u0001" + (.tool_input.content // "")' 2>/dev/null || true ;;
+  esac
+}
+
+_user_lines_guard() {
+  local marked after line lost="" n=0 shown="" k=0
+  case "$tool_name" in
+    Write|Edit|MultiEdit)
+      [[ -n "${fp:-}" && -f "$fp" ]] || return 0
+      marked=$(tr -d '\r' < "$fp" 2>/dev/null | grep -E -- "$_USER_LINE_RE" | sed 's/[[:space:]]*$//' || true)
+      [[ -n "$marked" ]] || return 0
+      after=$(_text_after "$fp")
+      [[ "$after" == $'\x01'* ]] || return 0
+      after=$(printf '%s\n' "${after#$'\x01'}" | tr -d '\r' | sed 's/[[:space:]]*$//')
+      while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        case $'\n'"$after"$'\n' in
+          *$'\n'"$line"$'\n'*) ;;
+          *) n=$((n + 1)); lost="${lost}${lost:+$'\n'}${line}" ;;
+        esac
+      done <<< "$marked"
+      [[ $n -gt 0 ]] || return 0
+      while IFS= read -r line; do
+        k=$((k + 1))
+        if [[ $k -gt 3 ]]; then shown="${shown}"$'\n'"  (and $((n - 3)) more)"; break; fi
+        shown="${shown}"$'\n'"  ${line}"
+      done <<< "$lost"
+      _ask "MEMORY GUARD: this ${tool_name} removes or changes ${n} line(s) the user asked to keep (they end in [user YYYY-MM-DD]) in ${fp}:${shown}"$'\n'"Allow only if the user agreed to this change; then run: bash ~/.claude/bin/user-lines.sh --accept ${fp}  (otherwise every session start reports the line as missing). To keep the line, deny and redo the edit without touching it." \
+        "user-lines=${n}"
+      ;;
+    Bash|PowerShell)
+      local cmd seg hit=""
+      # The command field only: the description and other fields are prose.
+      local cmd_re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+      [[ "$input" =~ $cmd_re ]] || return 0
+      cmd=$(printf '%s\n' "${BASH_REMATCH[1]}" | _unescape)
+      cmd="${cmd,,}"
+      local name_re='(^|[/\\"'"'"'[:space:]=:])(project|identity)\.md(["'"'"'[:space:]]|$)'
+      local redir_re='(^|[^>])>[[:space:]]*[^[:space:]<>]*(project|identity)\.md(["'"'"'[:space:]]|$)'
+      local sed_i_re='(^|[[:space:](])sed[[:space:]](.*[[:space:]])?(-[a-z]*i[^[:space:]]*|--in-place[^[:space:]]*)([[:space:]]|$)'
+      local tee_re='(^|[[:space:](])tee([[:space:]]|$)'
+      local tee_a_re='[[:space:]](-[a-z]*a[a-z]*|--append)([[:space:]]|$)'
+      local set_re='(^|[[:space:](])set-content([[:space:]]|$)'
+      local out_re='(^|[[:space:](])out-file([[:space:]]|$)'
+      while IFS= read -r seg; do
+        [[ "$seg" =~ $name_re ]] || continue
+        if [[ "$seg" =~ $redir_re ]]; then hit="a > redirect"; break; fi
+        if [[ "$seg" =~ $sed_i_re ]]; then hit="sed -i"; break; fi
+        if [[ "$seg" =~ $tee_re && ! "$seg" =~ $tee_a_re ]]; then hit="tee without -a"; break; fi
+        if [[ "$seg" =~ $set_re ]]; then hit="Set-Content"; break; fi
+        if [[ "$seg" =~ $out_re && "$seg" != *-append* ]]; then hit="Out-File without -Append"; break; fi
+      done < <(printf '%s\n' "$cmd" | tr '|;&' '\n\n\n')
+      [[ -n "$hit" ]] || return 0
+      _ask "MEMORY GUARD: this command overwrites project.md or IDENTITY.md (${hit}). Such a file may hold lines the user asked to keep (they end in [user YYYY-MM-DD]); an overwrite drops every one the new text does not carry. Prefer an append (>>, tee -a, Add-Content, Out-File -Append) or an Edit. Allow only if the user agreed; if a marked line went, run afterwards: bash ~/.claude/bin/user-lines.sh --accept <file>." \
+        "overwrite"
+      ;;
+  esac
+  return 0
+}
+
 findings=""
 parsed=0
 if [[ "$tool_name" == "Edit" || "$tool_name" == "MultiEdit" ]]; then
@@ -139,7 +304,10 @@ fi
 if [[ $parsed -eq 0 ]]; then
   findings=$(printf '%s' "$input" | _unescape | _secret_scan_stream new "$private_ok" || true)
 fi
-[[ -n "$findings" ]] || exit 0
+if [[ -z "$findings" ]]; then
+  _user_lines_guard
+  exit 0
+fi
 
 # Kinds only — distinct, in order of appearance. Never the value.
 kinds=""
