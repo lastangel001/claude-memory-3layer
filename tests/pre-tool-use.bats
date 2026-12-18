@@ -112,6 +112,48 @@ denied() { [[ "$output" == *'"permissionDecision":"deny"'* ]]; }
   [ -z "$output" ]
 }
 
+@test "a command that only reads memory files passes, whatever else it carries" {
+  local c
+  for c in "wc -l ~/.claude/memory/SESSION.md; echo $(fake_token) > /tmp/x" \
+           "grep -n deploy CLAUDE.md 2>/dev/null && curl -H 'Authorization: Bearer $(fake_token)' https://example.invalid" \
+           "n=\$(wc -l < .claude-docs/gotchas.md); echo $(fake_token) | tee /tmp/x" \
+           "git diff -- CLAUDE.md AGENTS.md 2>&1 | head; export T=$(fake_token)" \
+           "(Get-Content C:\\\\x\\\\memory\\\\SESSION.md).Count; \$t = '$(fake_token)'"; do
+    guard "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"
+    [ -z "$output" ] || { echo "not passed: $c -> $output" >&2; return 1; }
+  done
+}
+
+@test "a command that may write a memory file is still scanned" {
+  local c
+  for c in "echo $(fake_token) > ~/.claude/memory/SESSION.md" \
+           "cd ~/.claude/projects/p/memory/ && echo $(fake_token) > notes.md" \
+           "python3 - <<'EOF'\\nopen('/h/.claude/memory/SESSION.md','w').write('$(fake_token)')\\nEOF" \
+           "sed -i s/a/$(fake_token)/ CLAUDE.md" \
+           "cat SESSION.md; mystery-tool CLAUDE.md $(fake_token)" \
+           "cat SESSION.md \$(python3 -c 'open(\\\"CLAUDE.md\\\",\\\"w\\\").write(1)'); echo $(fake_token)" \
+           "cut -c1 CLAUDE.md <<'EOF'\n$(fake_token)\nEOF" \
+           "git config -f CLAUDE.md a.b $(fake_token)" \
+           "sed -n 's/^/$(fake_token)/w CLAUDE.md' /tmp/x"; do
+    guard "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"
+    denied || { echo "not refused: $c -> $output" >&2; return 1; }
+  done
+}
+
+@test "a Write whose path carries a uXXXX escape is judged by the decoded path" {
+  guard "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/h/\\u0444\\u0430/memory/SESSION.md\",\"content\":\"deploy with $(fake_token)\"}}"
+  denied
+  guard "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/h/\\u0444\\u0430/memory/SESSION.md\",\"content\":\"tmp <private>$(fake_token)</private>\"}}"
+  [ -z "$output" ]
+  guard "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/\\u0444/notes.txt\",\"content\":\"see CLAUDE.md, $(fake_token)\"}}"
+  [ -z "$output" ]
+}
+
+@test "a Write whose path it cannot decode is scanned, not let through" {
+  guard "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/h/\\ud83d\\ude00/memory/SESSION.md\",\"content\":\"tmp <private>$(fake_token)</private>\"}}"
+  denied
+}
+
 @test "a line marked secret-scan:allow passes" {
   guard "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/repo/.claude-docs/gotchas.md\",\"content\":\"example shape: $(fake_token) secret-scan:allow\"}}"
   [ "$status" -eq 0 ]

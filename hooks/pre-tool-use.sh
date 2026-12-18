@@ -81,12 +81,19 @@ what="the text for a memory file"
 case "$tool_name" in
   Write|Edit|MultiEdit)
     fp=$(_json_path_field "$input" file_path)
-    case "$fp" in
-      */SESSION.md|SESSION.md) private_ok=1 ;;
-      */IDENTITY.md|*/project.md|*/compact-snapshot.md|*/memory/*.md) ;;
-      */.claude-docs/*|.claude-docs/*|*/CLAUDE.md|CLAUDE.md|*/AGENTS.md|AGENTS.md) ;;
-      *) exit 0 ;;
-    esac
+    if [[ -n "$fp" ]]; then
+      case "$fp" in
+        */SESSION.md|SESSION.md) private_ok=1 ;;
+        */IDENTITY.md|*/project.md|*/compact-snapshot.md|*/memory/*.md) ;;
+        */.claude-docs/*|.claude-docs/*|*/CLAUDE.md|CLAUDE.md|*/AGENTS.md|AGENTS.md) ;;
+        *) exit 0 ;;
+      esac
+    elif [[ "$input" != *'"file_path"'* ]]; then
+      exit 0
+    fi
+    # A path it could not read (an escape it does not take) is not "no memory
+    # file": gate 1 already saw a memory name in the event, so the text is
+    # scanned, with no <private> allowance and no marked-line check.
     ;;
   *)
     what="a command that names a memory file"
@@ -96,6 +103,62 @@ esac
 
 # JSON string escapes -> text, enough for a line-based scan of the raw event.
 _unescape() { awk '{ gsub(/\\n/, "\n"); gsub(/\\"/, "\""); gsub(/\\\//, "/"); print }'; }
+
+# The "command" field of a Bash / PowerShell event, unescaped and lowercased,
+# into $cmd. The description and other fields are prose and stay out.
+_shell_cmd() {
+  local cmd_re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  [[ "$input" =~ $cmd_re ]] || return 1
+  cmd=$(printf '%s\n' "${BASH_REMATCH[1]}" | _unescape)
+  cmd="${cmd,,}"
+}
+
+# --- A command that only reads memory files passes unscanned — v6.30.0 ------
+# Gate 1 fires on a memory file named anywhere in the event, so `wc -l
+# SESSION.md; echo <token> > /tmp/x` used to be refused for a value that never
+# reaches memory. The command is cut into parts at | ; & and line ends; every
+# part that names a memory file must start with a known reader and hold no
+# ">" (2>/dev/null and 2>&1 aside) and no command substitution. A heredoc,
+# a process substitution, a backtick or an interpreter anywhere in the command
+# means the parts are not plain commands, so the whole call is scanned. So is
+# anything else — an unknown command, `cd` into a memory folder, `sed -i`,
+# a `git` subcommand outside the list: unknown means scan.
+_reads_only() {
+  local cmd seg w sub
+  _shell_cmd || return 1
+  # Output thrown away is not a write: 2>/dev/null, >$null, 2>&1.
+  cmd=$(printf '%s\n' "$cmd" | sed -E 's#[0-9]*>>?[[:space:]]*(/dev/null|\$null)([[:space:]]|$)# #g; s#[0-9]*>&[0-9-]# #g')
+  case "$cmd" in *'<<'*|*'<('*|*'>('*|*'`'*) return 1 ;; esac
+  local interp_re='(^|[^a-z0-9_.-])(python[0-9.]*|py|node|deno|perl|ruby|php|pwsh|powershell|bash|sh|zsh|cmd|invoke-expression|iex)([^a-z0-9_-]|$)'
+  [[ "$cmd" =~ $interp_re ]] && return 1
+  local mem_re='session\.md|identity\.md|project\.md|compact-snapshot\.md|[/\\]memory[/\\]|\.claude-docs|claude\.md|agents\.md'
+  local sed_i_re='(^|[[:space:]])(-[a-z]*i[^[:space:]]*|--in-place[^[:space:]]*)([[:space:]]|$)'
+  local sed_w_re="(^|[;/[:space:]'\"])w[[:space:]]"
+  local assign_re='^[a-z_][a-z0-9_]*=\$\((.*)$'
+  while IFS= read -r seg; do
+    [[ "$seg" =~ $mem_re ]] || continue
+    [[ "$seg" == *'>'* ]] && return 1
+    seg="${seg#"${seg%%[![:space:]({!]*}"}"
+    [[ "$seg" =~ $assign_re ]] && seg="${BASH_REMATCH[1]}"
+    [[ "$seg" == *'$('* ]] && return 1
+    seg="${seg#"${seg%%[![:space:]({!]*}"}"
+    w="${seg%%[[:space:]]*}"
+    case "$w" in
+      cat|head|tail|wc|grep|egrep|fgrep|rg|ls|stat|diff|file|test|'['|'[['|less|more|cut|echo|printf|realpath|dirname|basename|readlink|md5sum|sha256sum) ;;
+      git)
+        sub="${seg#git}"; sub="${sub#"${sub%%[![:space:]]*}"}"; sub="${sub%%[[:space:]]*}"
+        case "$sub" in
+          status|diff|log|show|blame|ls-files|grep|add|commit|restore|checkout) ;;
+          *) return 1 ;;
+        esac ;;
+      sed|awk) [[ "$seg" =~ $sed_i_re || "$seg" =~ $sed_w_re ]] && return 1 ;;
+      get-content|gc|type|select-string|sls|test-path|get-item|gi|get-childitem|gci|dir|measure-object|resolve-path|get-filehash) ;;
+      *) return 1 ;;
+    esac
+  done < <(printf '%s\n' "$cmd" | tr '|;&' '\n\n\n')
+  return 0
+}
+case "$tool_name" in Bash|PowerShell) _reads_only && exit 0 ;; esac
 
 # --- Lines the user asked to keep ([user YYYY-MM-DD]) — v6.28.0 ---------------
 # A call that would drop one is answered with permissionDecision "ask": the
@@ -234,11 +297,7 @@ _user_lines_guard() {
       ;;
     Bash|PowerShell)
       local cmd seg hit=""
-      # The command field only: the description and other fields are prose.
-      local cmd_re='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
-      [[ "$input" =~ $cmd_re ]] || return 0
-      cmd=$(printf '%s\n' "${BASH_REMATCH[1]}" | _unescape)
-      cmd="${cmd,,}"
+      _shell_cmd || return 0
       local name_re='(^|[/\\"'"'"'[:space:]=:])(project|identity)\.md(["'"'"'[:space:]]|$)'
       local redir_re='(^|[^>])>[[:space:]]*[^[:space:]<>]*(project|identity)\.md(["'"'"'[:space:]]|$)'
       local sed_i_re='(^|[[:space:](])sed[[:space:]](.*[[:space:]])?(-[a-z]*i[^[:space:]]*|--in-place[^[:space:]]*)([[:space:]]|$)'
