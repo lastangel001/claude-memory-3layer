@@ -122,6 +122,7 @@ _session_section() {
 _stale_project_file() {  # $1 = memory dir of the session, $2 = its cwd
   local _pf=""
   if declare -F _resolve_project_file >/dev/null 2>&1 && _checkable_path "$2" && [[ -d "$2" ]]; then
+    # shellcheck disable=SC2034  # project_dir is read by _resolve_project_file
     _pf=$( project_dir="$(dirname "$1")"; _resolve_project_file "$2" >/dev/null 2>&1; printf '%s' "${project_file:-}" )
   fi
   [[ -n "$_pf" ]] || _pf="$1/project.md"
