@@ -132,6 +132,108 @@ denied() { [[ "$output" == *'"permissionDecision":"deny"'* ]]; }
   grep -q '"hook":"PreToolUse","outcome":"ok","note":"denied tool=Write kinds=github-token"' "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
 }
 
+# --- lines the user asked to keep ([user YYYY-MM-DD]) ---
+
+asked() { [[ "$output" == *'"permissionDecision":"ask"'* ]]; }
+
+mk_marked() {  # a project.md with two marked lines and one plain line; echoes its path
+  local d="$WORK_DIR/projects/p/memory"
+  mkdir -p "$d"
+  printf -- '# Project\n\n- keep me [user 2026-12-01]\n- and me [user 2026-12-02]\n- plain line\n' > "$d/project.md"
+  printf '%s' "$d/project.md"
+}
+
+@test "an Edit that drops a marked line asks, names the line and the accept command" {
+  pf="$(mk_marked)"
+  guard "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$pf\",\"old_string\":\"- keep me [user 2026-12-01]\\n\",\"new_string\":\"\"}}"
+  [ "$status" -eq 0 ]
+  json_is_valid "$output"
+  asked
+  [[ "$output" == *"keep me [user 2026-12-01]"* ]]
+  [[ "$output" != *"and me"* ]]
+  [[ "$output" == *"user-lines.sh --accept $pf"* ]]
+  grep -q '"note":"asked tool=Edit user-lines=1"' "$TEST_CLAUDE_HOME/debug/hook-diag.jsonl"
+}
+
+@test "an Edit that keeps every marked line passes; so does one that would not apply" {
+  pf="$(mk_marked)"
+  guard "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$pf\",\"old_string\":\"- plain line\",\"new_string\":\"- plain line, edited\"}}"
+  [ -z "$output" ]
+  guard "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$pf\",\"old_string\":\"not in the file\",\"new_string\":\"\"}}"
+  [ -z "$output" ]
+}
+
+@test "Edit with replace_all and MultiEdit are applied in full before the check" {
+  pf="$(mk_marked)"
+  guard "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$pf\",\"old_string\":\"- \",\"new_string\":\"* \",\"replace_all\":true}}"
+  asked
+  [[ "$output" == *"2 line(s)"* ]]
+  guard "{\"tool_name\":\"MultiEdit\",\"tool_input\":{\"file_path\":\"$pf\",\"edits\":[{\"old_string\":\"- plain line\",\"new_string\":\"- x\"},{\"old_string\":\" [user 2026-12-02]\",\"new_string\":\"\"}]}}"
+  asked
+  [[ "$output" == *"and me [user 2026-12-02]"* ]]
+}
+
+@test "a Write without a marked line asks; one that carries them all passes" {
+  pf="$(mk_marked)"
+  guard "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$pf\",\"content\":\"# Project\\n- keep me [user 2026-12-01]\\n\"}}"
+  asked
+  [[ "$output" == *"and me [user 2026-12-02]"* ]]
+  guard "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$pf\",\"content\":\"# New order\\n- and me [user 2026-12-02]\\n- keep me [user 2026-12-01]\\n\"}}"
+  [ -z "$output" ]
+}
+
+@test "the node path applies edits the same way (no python3)" {
+  command -v node >/dev/null 2>&1 && node -e '' >/dev/null 2>&1 || skip "node not available"
+  printf '\n_json_parser() { printf node; }\n' >> "$TEST_CLAUDE_HOME/bin/lib/validate-json.sh"
+  pf="$(mk_marked)"
+  guard "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$pf\",\"old_string\":\"- \",\"new_string\":\"* \",\"replace_all\":true}}"
+  asked
+  guard "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$pf\",\"old_string\":\"- plain line\",\"new_string\":\"- \$& stays literal\"}}"
+  [ -z "$output" ]
+}
+
+@test "no JSON parser: an Edit that drops a marked line passes as before" {
+  printf '_cmd_runs() { return 1; }\n_json_parser() { return 1; }\n_validate_json_stream() { return 2; }\n' \
+    > "$TEST_CLAUDE_HOME/bin/lib/validate-json.sh"
+  pf="$(mk_marked)"
+  guard "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$pf\",\"old_string\":\"- keep me [user 2026-12-01]\\n\",\"new_string\":\"\"}}"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "a secret is still refused, not asked about, when the edit also drops a marked line" {
+  pf="$(mk_marked)"
+  guard "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$pf\",\"old_string\":\"- keep me [user 2026-12-01]\",\"new_string\":\"- $(fake_token)\"}}"
+  denied
+  ! asked
+}
+
+@test "shell commands that overwrite project.md or IDENTITY.md ask; appends and reads pass" {
+  local c
+  for c in 'cat > ~/.claude/projects/p/memory/project.md <<EOF\nx\nEOF' \
+           'echo x | tee IDENTITY.md' \
+           'sed -i s/a/b/ ~/.claude/memory/IDENTITY.md' \
+           'Set-Content -Path C:\\\\x\\\\project.md -Value a' \
+           '\"a\" | Out-File C:\\\\x\\\\IDENTITY.md'; do
+    guard "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"
+    asked || { echo "not asked for: $c" >&2; return 1; }
+  done
+  for c in 'echo x >> ~/.claude/memory/IDENTITY.md' \
+           'echo x | tee -a IDENTITY.md' \
+           '\"a\" | Out-File C:\\\\x\\\\IDENTITY.md -Append' \
+           'wc -l project.md 2>&1 > /dev/null' \
+           'sed -n 1,5p ~/.claude/memory/IDENTITY.md' \
+           'cat x > my-project.md'; do
+    guard "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\"}}"
+    [ -z "$output" ] || { echo "asked for: $c -> $output" >&2; return 1; }
+  done
+}
+
+@test "a memory file named only in the description of a command does not ask" {
+  guard '{"tool_name":"Bash","tool_input":{"command":"ls","description":"then tee project.md > x"}}'
+  [ -z "$output" ]
+}
+
 @test "a missing library lets the write through instead of blocking work" {
   rm -f "$TEST_CLAUDE_HOME/bin/lib/secret-patterns.sh"
   guard "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/h/memory/project.md\",\"content\":\"$(fake_token)\"}}"

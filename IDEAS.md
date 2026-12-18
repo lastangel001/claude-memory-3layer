@@ -116,6 +116,7 @@ Backlog of enhancement ideas. Each entry has: priority (H/M/L), effort (S/M/L), 
 - [x] A closed session keeps the open questions that outlive its task, under `# Carried over` (v6.26.0)
 - [x] The transcript export writes a completion stamp, and `doctor.sh` flags a project whose export was kicked off and did not finish (v6.26.0)
 - [x] `vault-doctor.sh --fix` leaves the stale session's goal and next step in `project.md` `## Timeline` before the wipe (v6.27.0)
+- [x] The write guard asks before a `Write`, `Edit` / `MultiEdit` or a shell overwrite drops a `[user YYYY-MM-DD]` line (v6.28.0)
 
 ---
 
@@ -148,12 +149,6 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 #### L/S — shellcheck in the local loop
 
 shellcheck is CI-only, so a lint warning costs a push and a red run: twice now it was `SC2154` on a variable set by a sourced library, and each time the tests never ran on that job. `.githooks/pre-commit` could run it when it is on PATH and say plainly when it is not, and INSTALL.md could name the one-line install per platform. Blocked on nothing but a decision whether a dev dependency is worth documenting for a repo whose users need none.
-
-#### M/S — The write guard asks before a line the user asked to keep is removed
-
-**What:** a line that ends in `[user YYYY-MM-DD]` is watched after the fact: the sidecar comparison reports one that disappeared. The PreToolUse guard could ask at the edit instead — an `Edit` / `MultiEdit` whose replaced text touches such a line and whose new text no longer holds it, a `Write` whose content lacks it — with `permissionDecision: "ask"`. The same for a shell command that overwrites `project.md` or `IDENTITY.md` (a single `>`, `tee` without `-a`, `Set-Content`, `Out-File`, `sed -i`); an append (`>>`, `Add-Content`, `tee -a`) passes, and `>&` is not a write to the file.
-**Why:** the report comes when the line is already gone and has to be restored from a backup or from memory. A package built on 6.25.0 moved this check in front of the edit, and a review of it found the shell-command case.
-**How:** the guard already reads the target path and, with a JSON parser, the new text; it needs the current file's marked lines and the replaced text. No parser → keep today's behaviour (report after the fact). Tests: an edit that drops the line asks, one that keeps it passes, an append command passes, an overwrite asks.
 
 #### M/S — Passwords the secret patterns do not see
 

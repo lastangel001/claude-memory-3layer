@@ -178,6 +178,8 @@ confidence: verified
 
 **Lesson:** for substitutions involving backslashes or control characters, keep the special character in a variable and leave the expansion unquoted on the right-hand side of an assignment. Verify by running the function from a script file, not only inline.
 
+**When the variable holds the backslash itself** (2026-12-18, confidence: verified on bash 5.2, src: hooks/pre-tool-use.sh#_json_esc): `bs='\'; s=${s//$bs/$bs$bs}` doubles nothing — an unquoted `$bs` in the pattern is a pattern escape, and in the replacement its backslash is removed. Quote both sides: `s=${s//"$bs"/"$bs$bs"}`. The rule above holds for a backslash written literally in the pattern (`\\\\`) with a control character in the variable; for a variable that *is* the backslash or a quote, quote it.
+
 ## `grep -P` in a hook: fails on the hook's locale, and the fallback hid it
 
 confidence: verified
@@ -470,6 +472,12 @@ confidence: verified
 src: bin/transcript-export.sh#_last_entry @ b74436f
 
 Claude Code appends bookkeeping lines to a session's `.jsonl` after the session is over — cost totals, the title, the mode, the last prompt — and they carry no `timestamp`. It does this for sessions of any age, many files on the same day, so `mtime` says "changed today" for a conversation that ended months ago. The export took `find -mtime` for the session's age and exported them all into a window meant for the last 30 days. The age of a session is its newest `"timestamp"` — the newest in the file's tail, not the last one: a tool result can carry a timestamp of its own. The file's date decides only when there is none to read. The same trap waits for anything else that sorts or expires sessions by file date.
+
+## A python patch that fails at `open(…, "w")` leaves the file empty
+
+confidence: verified
+
+`io.open(path, "w", encoding="utf-8", newline=…)` truncates the file and only then rejects a bad argument: an escaped `newline="\\n"` from a heredoc (`illegal newline value`) left a 162-line hook at 0 bytes, and the patch reported only the traceback. Read and replace first, then open for writing with a `newline` built from `chr(10)` (or written once, outside any escaping), inside `with`. After any scripted patch, check the file's size or `git diff --stat` before going on; `git checkout -- <file>` brings back what was committed.
 
 ## A failed `source` under `set -e` leaves without running the ERR trap
 
