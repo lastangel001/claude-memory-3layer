@@ -1,5 +1,13 @@
 # Changelog
 
+## v6.30.3 — 2026-12-19 — a test stub that the hook's own PATH hides
+
+**Docs**
+- `.claude-docs/gotchas.md`: `_augment_node_path` puts the npm folders, `/usr/local/bin` and `/opt/homebrew/bin` in front of PATH, so a stub `qmd` a test puts first on PATH loses to a real one installed there. The test fails only on a machine that has the tool, and the real tool runs. Until now this was only a comment in `tests/session-start.bats`.
+
+**Upgrade note**
+- Nothing to run.
+
 ## v6.30.2 — 2026-12-19 — a fresh export reaches the index, and a private project stays private by hand
 
 **Fixed**

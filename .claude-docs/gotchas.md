@@ -485,3 +485,10 @@ confidence: verified
 src: hooks/session-start.sh#_require_lib @ 4090ca6
 
 Every hook sets `set -euo pipefail` and an ERR trap that prints the fallback output and exits 0 — the "hooks never block" rule rests on that trap. `source` of a file that is not there does not reach it: the shell prints "No such file or directory" and ends with exit 1, nothing on stdout (reproduced with bash 5.2 under Git Bash; `false` on the same line does fire the trap, and `source x || handler` does run the handler). So a partial install — one file of `bin/lib/` missing — made SessionStart, PreCompact and PostToolUse fail outright. `source x || handler` is not the cure: everything the sourced file runs would then execute with `set -e` switched off. Each of the three hooks checks the file first (`_require_lib`) and goes out through `_hook_error`; a library that is optional keeps the `[[ -f … ]] && source …` form.
+
+## A stub on PATH in a test loses to the real tool after `_augment_node_path`
+
+confidence: verified
+src: bin/lib/paths.sh#_add_path @ abbb81b
+
+`_augment_node_path` puts the npm folders (`$APPDATA/npm`, `$USERPROFILE/AppData/Roaming/npm`, `$HOME/.npm-global/bin`) and `/usr/local/bin`, `/opt/homebrew/bin` in **front** of PATH, so a hook can find `qmd` and `node` when Claude Code starts it with a short PATH. A test that puts a stub `qmd` first on PATH and then runs a hook gets the real `qmd` wherever one is installed: the stub never sees a call, the test fails for no visible reason, and the real tool runs on the developer's machine (a real `qmd update` ran this way once — harmless, but not the test's to run). CI runners have no qmd, so CI stays green and the trap shows only locally. A test that stubs a tool the hook looks up after `_augment_node_path` runs the hook with `APPDATA= USERPROFILE= HOME=<test dir>` (see `qmd_stub` in `tests/session-start.bats`); a stub in `/usr/local/bin` or `/opt/homebrew/bin` would still be shadowed, so do not install one there.
