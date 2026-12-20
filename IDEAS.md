@@ -153,6 +153,14 @@ After the 2026-11 review (hooks vs current Claude Code, [vectorize-io/hindsight]
 
 ### Parked — sound idea, not worth its cost today
 
+#### M/S — The "no YAML frontmatter" warning breaks docs that are cited by line
+
+**What:** before `vault-doctor.sh` tells a repo to add a header to a `.claude-docs/*.md` file, look for references to that file by line number in the repo (`.claude-docs/<file>.md:<N>`, `#L<N>`). If there are any, say that a header shifts them by its own length, or offer to shift them in the same step.
+
+**Why:** a memory review on 2026-12-20 found one project with 29 such references into its `.claude-docs` and a test that checks them: the header could not be added there. In another, two references were shifted by hand, and one of them already pointed at the wrong section before the change.
+
+**How:** `git grep -nE '\.claude-docs/<file>\.md(:[0-9]+|#L[0-9])'` per file without a header; count it in the warning.
+
 #### L/L — One journal per task instead of one SESSION.md
 
 v8 replaces `SESSION.md` with an append-only journal per task, written only through a client, plus a list of closed tasks with a one-line result and a `checkpoint` record for a task too long to close. It solves real problems: parallel tasks overwriting one `# State`, finished work piling up in the file, an agent that sees no trace of a closed task and says nothing was done. The cost is a new L2 format, a client that owns it and a migration for every project. Most of the gain comes cheaper from three entries above (the task folder in the repository, the bounded start, the *Oversized SESSION.md* prune) plus the `## Timeline` that already lists closed tasks. Revisit if, with those in place, sessions still lose parallel work.

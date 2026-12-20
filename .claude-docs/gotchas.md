@@ -146,7 +146,7 @@ Test matrix (`tests/session-start.bats`): both `cwd:` **and** `last_updated:` ar
 ## Project slug: never let the model derive it, never trust a hand-written formula
 
 confidence: verified
-src: bin/lib/slug.sh#_resolve_project @ abbb81b
+src: bin/lib/slug.sh#_resolve_project @ d0f8401
 
 **Symptom:** two memory directories for one project — e.g. `C--dev-my-app` (holds the `.jsonl` transcripts) and `C--dev-my_app` (holds a SESSION.md, no transcripts). Hooks read one, the model wrote the other; staleness / cwd / size checks and auto-capture silently see nothing.
 
@@ -428,7 +428,7 @@ src: bin/lib/slug.sh#_resolve_project_file @ 13bd2fa
 ## `${#var}` in a hook counts bytes — a cap "in characters" halves for Cyrillic
 
 confidence: verified
-src: bin/lib/slug.sh#_char_len, hooks/session-start.sh#_BRIEF_MAX @ de852db
+src: bin/lib/slug.sh#_char_len, hooks/session-start.sh#_BRIEF_MAX @ d0f8401
 
 **Symptom:** a Brief well under the documented 3,000 characters was close to the cap, and the "over the cap" message gave a size nobody could reproduce in an editor. Only on Windows, only for non-ASCII notes.
 

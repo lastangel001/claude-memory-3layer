@@ -1,5 +1,13 @@
 # Changelog
 
+## v6.30.4 — 2026-12-20 — two gotcha citations moved forward
+
+**Docs**
+- `.claude-docs/gotchas.md`: the citations of "Project slug: never let the model derive it" (`bin/lib/slug.sh#_resolve_project`) and "`${#var}` in a hook counts bytes" (`slug.sh#_char_len`, `session-start.sh#_BRIEF_MAX`) moved to `d0f8401`, after re-reading the code: the slug still comes from `transcript_path`, with `_legacy_slug` as the fallback, and the Brief cap is still measured with `_char_len`. `vault-doctor.sh`: 26 of 26 citations current.
+
+**Upgrade note**
+- Nothing to run.
+
 ## v6.30.3 — 2026-12-19 — a test stub that the hook's own PATH hides
 
 **Docs**
